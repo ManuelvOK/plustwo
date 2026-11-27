@@ -10,7 +10,7 @@ import os
 import re
 from pathlib import Path
 
-from plustwo.git.repository import run_git
+from plustwo.git.repository import Repository, run_git
 
 from plustwo.config.settings import config_entries, config_values
 
@@ -72,3 +72,33 @@ def set_state(name: str, key: str, value: str | None, do_add: bool = False) -> N
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     run_git('config', '--file', str(path), *(['--add'] if do_add else []), key, value)
+
+
+def repository_state(repository: Repository, key: str) -> str | None:
+    """Reads a key of a repository's own state file, .git/plustwo/state,
+    which holds what plustwo remembers per repository, like the migrations
+    that ran, see ensure_layout(). Cheap, the file is read once per change.
+
+    Args:
+        repository: the repository.
+        key: the key.
+
+    Returns:
+        The last value, None if the key has none.
+    """
+    values = config_values(repository.config_file.with_name('state'), key)
+    return values[-1] if values else None
+
+
+def set_repository_state(repository: Repository, key: str, value: str) -> None:
+    """Changes a key of a repository's own state file, see
+    repository_state().
+
+    Args:
+        repository: the repository.
+        key: the key.
+        value: the new value.
+    """
+    path = repository.config_file.with_name('state')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    run_git('config', '--file', str(path), key, value)

@@ -86,6 +86,11 @@ every command and docs/architecture.md for the layers of the code.
   does for a direct push, when it is looked up.
 - Older repositories (`refs/patchsets/`, local `review/*` branches) are
   migrated on first use, `plustwo init` removes the old patch set refs.
+  Migrations of the notes run once per repository (`ensure_layout()`),
+  `layout.version` in `.git/plustwo/state` (git config syntax, the
+  repository's own state, not a setting) says how far: 1 wrote the missing
+  `submit` records of changes older versions submitted (time of the base
+  commit, topic '').
 - `refs/notes/review`: one JSON note per commit with comment threads and
   votes. The latest patch set's note is the review, upload copies it to
   the next one. `rebase_requested` marks a stack the author has to rebase. A message's `unresolved` (true, false or null) sets its thread's

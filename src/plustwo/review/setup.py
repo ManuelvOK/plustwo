@@ -8,15 +8,19 @@ import time
 from pathlib import Path
 
 from plustwo.config.settings import base_branch, migrate_settings
+from plustwo.config.state import repository_state, set_repository_state
 from plustwo.git.commits import CHANGE_ID_PATTERN, change_id_of
 from plustwo.git.errors import ChangeError
-from plustwo.git.notes import notes_version
+from plustwo.git.lock import review_lock
+from plustwo.git.notes import notes_version, read_note, write_note
 from plustwo.git.refs import (
     NOTES_REF, OLD_PATCH_SET_PREFIX, PATCH_SET_PREFIX, PLUSTWO_PREFIX, REVIEW_BRANCH_PREFIX,
     STACK_PREFIX, commits_between, refs_with_prefix)
 from plustwo.git.repository import Repository, run_git
 from plustwo.review.patch_sets import patch_sets_of
-from plustwo.review.stacks import stack_ref, topic_of_branch
+from plustwo.review.stacks import (
+    base_branches, change_id_on_branch, latest_patch_sets, stack_commits, stack_ref,
+    topic_of_branch, topics)
 
 
 # The hook only calls this script, so the logic stays in one place. It finds
@@ -24,6 +28,13 @@ from plustwo.review.stacks import stack_ref, topic_of_branch
 _HOOK_TEXT = ('#!/bin/sh\n# Installed by plustwo: adds a Gerrit Change-Id.\n'
              'command -v plustwo >/dev/null 2>&1 && exec plustwo commit-msg-hook "$1"\n'
              'exec git-change commit-msg-hook "$1"\n')
+
+
+# How far the review notes of a repository are migrated, a number in its
+# state, see ensure_layout(). 1: submit records written for the changes
+# older versions submitted.
+_LAYOUT_VERSION_KEY = 'layout.version'
+_LAYOUT_VERSION = 1
 
 
 # Hooks installed before the rename, also ours
@@ -113,7 +124,9 @@ def migrate_layout(repository: Repository, do_remove_old: bool = False) -> None:
 
 def ensure_layout(repository: Repository) -> None:
     """Migrates a repository of an older version on first use, so nothing
-    breaks before plustwo init runs again.
+    breaks before plustwo init runs again. The migrations of the review
+    notes run once each, the repository's state keeps how far they got
+    (layout.version, see repository_state()).
 
     Args:
         repository: the repository.
@@ -121,6 +134,57 @@ def ensure_layout(repository: Repository) -> None:
     refs = refs_with_prefix(repository, OLD_PATCH_SET_PREFIX, PLUSTWO_PREFIX)
     if refs and not any(ref.startswith(PLUSTWO_PREFIX) for ref in refs):
         migrate_layout(repository)
+    if _layout_version(repository) < _LAYOUT_VERSION:
+        with review_lock(repository):
+            # Another process may have run them meanwhile
+            if _layout_version(repository) < 1:
+                add_submit_records(repository)
+            set_repository_state(repository, _LAYOUT_VERSION_KEY, str(_LAYOUT_VERSION))
+
+
+def _layout_version(repository: Repository) -> int:
+    """Reads how far a repository's review notes are migrated.
+
+    Args:
+        repository: the repository.
+
+    Returns:
+        The version, see _LAYOUT_VERSION, 0 for none.
+    """
+    version = repository_state(repository, _LAYOUT_VERSION_KEY) or ''
+    return int(version) if version.isdigit() else 0
+
+
+def add_submit_records(repository: Repository) -> int:
+    """Writes the submit record that older versions didn't write, see
+    submit(): on the latest patch set of each change in no open stack
+    whose Change-Id is on a base branch. The time is the base commit's,
+    the topic unknown (''), so its former stack is the change alone.
+
+    Args:
+        repository: the repository.
+
+    Returns:
+        How many records it wrote.
+    """
+    in_review = {change_id_of(repository, commit) for topic in topics(repository)
+                 for commit in stack_commits(repository, topic)}
+    n_written = 0
+    for change_id, latest in latest_patch_sets(repository).items():
+        if change_id in in_review:
+            continue
+        note = read_note(repository, latest)
+        if 'submit' in note:
+            continue
+        for base in base_branches(repository):
+            commit = change_id_on_branch(repository, change_id, base)
+            if commit is not None:
+                moment = int(repository.git('log', '-1', '--format=%ct', commit))
+                note['submit'] = {'time': moment, 'topic': '', 'base': base}
+                write_note(repository, latest, note)
+                n_written += 1
+                break
+    return n_written
 
 
 def _new_change_id(message: str) -> str:

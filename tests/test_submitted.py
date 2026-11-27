@@ -115,6 +115,34 @@ class SubmittedTest(unittest.TestCase):
         self.assertIn('Because.', show)
         self.assertIn('(Submitted)', show)
 
+    def test_submit_records_migrated_once(self):
+        # Changes submitted by older versions have no submit record. The
+        # first use writes one, once per repository.
+        repo = self.repo
+        change_id = self.submitted_stack()
+        latest = self.patch_sets(change_id)[-1]
+
+        def without_record():
+            note = json.loads(repo.git('notes', '--ref=refs/notes/review', 'show', latest))
+            note.pop('submit', None)
+            repo.git('notes', '--ref=refs/notes/review', 'add', '-f', '-m', json.dumps(note),
+                     latest)
+
+        def record():
+            note = json.loads(repo.git('notes', '--ref=refs/notes/review', 'show', latest))
+            return note.get('submit')
+
+        without_record()
+        state = repo.path / '.git' / 'plustwo' / 'state'
+        repo.git('config', '--file', str(state), '--unset', 'layout.version')
+        repo.change('list')
+        self.assertEqual({'time': int(repo.git('log', '-1', '--format=%ct', 'main')),
+                          'topic': '', 'base': 'main'}, record())
+        self.assertEqual('1', repo.git('config', '--file', str(state), 'layout.version'))
+        without_record()
+        repo.change('list')
+        self.assertIsNone(record())
+
     def test_found_patch_set_keeps_owner(self):
         # The lookup by another user records the base commit's committer as
         # the uploader, the owner stays who uploaded the first patch set.
