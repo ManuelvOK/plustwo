@@ -8,8 +8,9 @@ from plustwo.model.change import Change
 from plustwo.model.vote import CODE_REVIEW
 from plustwo.review.rebase import rebase_stack
 from plustwo.review.reply import quick_approve
-from plustwo.review.stacks import needs_rebase
-from plustwo.review.submit import changes_submitted_with, submit
+from plustwo.review.stacks import needs_rebase, replacement
+from plustwo.review.submit import (
+    changes_submitted_with, published_upstream, rewrite_of, submit)
 from plustwo.review.votes import refuse_if_submitted, require_verified, set_vote, vote_values
 from plustwo.tui.choice import Choice
 from plustwo.tui.colours import VOTE_COLOURS
@@ -56,7 +57,9 @@ def rebase_with_confirmation(interface: 'Interface', change: Change) -> None:
         interface.say(f'{change.short_id()} is submitted, it left its stack.')
         return
     if not needs_rebase(change.repository, change.topic):
-        interface.say(f'{change.topic} is on {change.base} already.')
+        rewrite = replacement(change.repository, change.topic)
+        interface.say(f'{change.topic} {rewrite.label()}, a submit replays {change.base} onto it.'
+                      if rewrite is not None else f'{change.topic} is on {change.base} already.')
         return
     if not interface.dialogs.confirm([f'Rebase the stack {change.topic} onto {change.base}.',
                                       'Every change gets a new patch set.'], 'Rebase?'):
@@ -131,6 +134,13 @@ def submit_with_confirmation(interface: 'Interface', change: Change) -> None:
     # What goes, what is left open
     lines = [f'Submit to {change.base}:']
     lines += [f'  {other.short_id()}  {other.subject}' for other in submitted]
+    rewrite = rewrite_of(change)
+    if rewrite is not None:
+        lines += ['', f'Rewrites {rewrite.base}: replaces {len(rewrite.replaced)} commit(s), '
+                  f'replays {len(rewrite.replayed)}.']
+        upstream = published_upstream(change.repository, rewrite)
+        if upstream:
+            lines.append(f'{upstream} has them: this rewrites published history.')
     unfinished = [(other, comment) for other in submitted
                   for comment in other.unfinished_comments()]
     lines.append('')
@@ -146,6 +156,9 @@ def submit_with_confirmation(interface: 'Interface', change: Change) -> None:
     if n_drafts:
         lines += ['', f'{n_drafts} draft(s) are not sent and stay unsent.']
     if interface.dialogs.confirm(lines, 'Submit?'):
-        submit(change.repository, change.change_id, do_force=True)
+        result = submit(change.repository, change.change_id, do_force=True)
         interface.after_write()
-        interface.say('Submitted: ' + ', '.join(other.short_id() for other in submitted), OK)
+        interface.say('Submitted: ' + ', '.join(other.short_id() for other in submitted)
+                      + (f', {len(result.moved)} stack(s) moved along' if result.moved else '')
+                      + (f', {len(result.conflicted)} stack(s) to rebase'
+                         if result.conflicted else ''), OK)

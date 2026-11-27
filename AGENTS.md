@@ -163,6 +163,18 @@ them (`review ...`), `inbox` lists the threads written after the submit,
 and you answer like on any change, with the same Change-Id prefix. Don't
 rewrite the base branch for a fix unless the reviewer asks for it there.
 
+When the reviewer asks you to fix a submitted change, bring it back as a
+stack: branch from the commit below it on the base branch, cherry-pick it
+and the submitted changes above it that belong to the fix, amend, upload.
+Every base commit between the branch point and the last change you bring
+back has to be in the stack. The upload reopens the changes (new patch
+sets), and `plustwo list` shows the
+stack as "replaces N changes on <base>". Don't rebase it onto the base:
+the submit writes it in place and replays the later base commits. If
+that conflicts, `inbox` says `rebase <repo> <topic>: <commit> on <base>
+conflicts, take it into the stack and upload`: cherry-pick that commit
+into the stack, resolve, upload.
+
 ## Votes
 
 - If the repository has `checks.command` set (`plustwo config

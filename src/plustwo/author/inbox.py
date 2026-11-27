@@ -42,7 +42,10 @@ def inbox_lines(repositories: list[Repository], topic: str | None = None) -> lis
         for change in changes:
             if topic and topic != change.topic:
                 continue
-            if change.rebase_is_requested:
+            if change.rebase_is_requested and change.rebase_conflict:
+                lines.append(f'rebase {name} {change.topic}: {change.rebase_conflict} on '
+                             f'{change.base} conflicts, take it into the stack and upload')
+            elif change.rebase_is_requested:
                 lines.append(f'rebase {name} {change.topic}: conflicts with '
                              f'{change.base}, rebase locally and upload')
             lines += _vote_lines(name, change)

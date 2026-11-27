@@ -62,7 +62,6 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
             raise ChangeError('HEAD is detached, check out a branch or give a topic')
         if base == branch:
             raise ChangeError(f'{base} is the base branch, upload from another branch')
-        topic = topic or topic_of_branch(branch or '')
         tip = repository.git('rev-parse', branch or 'HEAD')
         commits = commits_between(repository, base, tip)
         if not commits:
@@ -75,6 +74,7 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
                                   'amend it to get one.')
             change_ids.append(change_id)
         in_review = {change.change_id: change.topic for change in changes_in_stack(repository)}
+        topic = topic or topic_of_branch(branch or '')
         has_grown = False
         if not repository.git('rev-parse', '--verify', '--quiet', stack_ref(topic), check=False):
             others = {in_review[change_id] for change_id in change_ids if change_id in in_review}
@@ -110,6 +110,7 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
                 if note.get('rebase_requested') or (mark is not None
                                                     and mark != note.get('wip', False)):
                     note['rebase_requested'] = False
+                    note.pop('rebase_conflict', None)
                     if mark is not None:
                         note['wip'] = mark
                     write_note(repository, commit, note)
@@ -118,6 +119,7 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
             note = read_note(repository, patch_sets[latest] if latest else commit)
             change = change_from(repository, commit, topic, note)
             change.rebase_is_requested = False
+            change.rebase_conflict = ''
             if mark is not None:
                 change.is_wip = mark
             uploaded.append((change, *add_patch_set(change)))

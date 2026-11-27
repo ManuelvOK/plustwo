@@ -165,7 +165,8 @@ async function renderList() {
         el('td', {}, el('a', {href: link}, change.subject)),
         el('td', {}, change.repo_name),
         el('td', {class: 'dim'}, change.topic, ' → ', change.base, ' ',
-           change.needs_rebase ? el('span', {class: 'chip warn'}, 'needs rebase') : null),
+           change.needs_rebase ? el('span', {class: 'chip warn'}, 'needs rebase')
+           : change.replaces ? el('span', {class: 'chip'}, change.replaces) : null),
         el('td', {class: 'dim'}, change.short_id),
         el('td', {}, `PS${change.patch_set}`),
         el('td', {}, voteChip('CR', change.code_review)),
@@ -310,7 +311,8 @@ function changeHeader(change) {
       el('span', {class: 'dim'}, `${change.short_id} · ${change.topic} → ${change.base} · PS${change.patch_set}`),
       voteChip('Code-Review', change.code_review),
       voteChip('Verified', change.verified),
-      change.submitted ? null : turnChip(change.turn)),
+      change.submitted ? null : turnChip(change.turn),
+      change.replaces ? el('span', {class: 'chip'}, change.replaces) : null),
     change.problems.length
       ? el('p', {class: 'dim'}, 'Not ready to submit: ', change.problems.join('; ')) : null);
 }

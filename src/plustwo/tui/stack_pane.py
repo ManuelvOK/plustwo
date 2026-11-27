@@ -116,7 +116,7 @@ class StackPane:
         if self.first(height) + offset < len(self.changes):
             self.index = self.first(height) + offset
 
-    def draw(self, box: PaneBox, is_focused: bool, shown_id: str, base: str) -> None:
+    def draw(self, box: PaneBox, is_focused: bool, shown_id: str, where: str) -> None:
         """Draws the changes: a green mark for submittable (✓) or finished
         (+2), grey where it isn't the user's turn, the shown one bold. The
         cursor row is highlighted while focused, else the shown change.
@@ -125,13 +125,14 @@ class StackPane:
             box: the pane's inside.
             is_focused: whether the pane has the focus.
             shown_id: the Change-Id of the change the screen shows.
-            base: the stack's base branch, for the title.
+            where: where the stack is, for the title, like "on main" or
+                what it replaces, see Replacement.label().
         """
         out = self._interface.text
         top, left, height, width = box
         shown = self._shown()
         first = self.first(height)
-        draw_frame(self._interface, box, f'Stack ({len(self.changes)}) on {base}', is_focused,
+        draw_frame(self._interface, box, f'Stack ({len(self.changes)}) {where}', is_focused,
                    first, len(shown) - first - height)
         pairs = self._interface.colour_pairs
         # The one whole-line highlight: the cursor while the pane has the

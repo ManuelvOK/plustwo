@@ -11,6 +11,7 @@ from plustwo.paths import GUIDE
 from plustwo.review.changes import all_changes, find_change_anywhere
 from plustwo.review.dashboard import dashboard
 from plustwo.review.labels import comment_counts, message_text, vote_label
+from plustwo.review.stacks import replacement
 
 
 def print_overview(arguments: argparse.Namespace) -> None:
@@ -22,6 +23,14 @@ def print_overview(arguments: argparse.Namespace) -> None:
     """
     changes = all_changes(arguments.list, with_submitted=True)
     folded = folded_sections()
+    # What the stacks that bring back submitted changes replace
+    replacing = {}
+    for stack in {(change.repository, change.topic) for change in changes
+                  if not change.is_submitted}:
+        rewrite = replacement(*stack)
+        if rewrite is not None:
+            replacing[stack] = f'  {rewrite.label()}'
+
     for section, rows in dashboard(changes):
         is_folded = section in folded
         print(f'{SECTION_TITLES[section]} ({len(rows)})' + (' [folded]' if is_folded else ''))
@@ -37,7 +46,8 @@ def print_overview(arguments: argparse.Namespace) -> None:
                   f'{change.topic:<14.14} {"→ " + change.base:<12.12} {change.subject:<40.40}  '
                   f'{vote_label(change, CODE_REVIEW):>2} {vote_label(change, VERIFIED):>2}  '
                   f'{"" if change.is_submitted else change.turn():<11}  '
-                  f'{comment_counts(change)}')
+                  f'{comment_counts(change)}'
+                  f'{replacing.get((change.repository, change.topic), "")}')
 
 
 def print_comments(arguments: argparse.Namespace) -> None:

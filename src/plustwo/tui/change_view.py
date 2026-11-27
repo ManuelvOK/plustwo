@@ -27,7 +27,7 @@ from plustwo.review.labels import version_label
 from plustwo.review.last_send import last_send_compare, last_send_patch_set
 from plustwo.review.porting import comment_place
 from plustwo.review.reviewed import file_after, mark_reviewed, toggle_approved, toggle_reviewed
-from plustwo.review.stacks import needs_rebase
+from plustwo.review.stacks import needs_rebase, replacement
 from plustwo.review.submit import stack_marks
 from plustwo.review.threads import add_comment
 from plustwo.review.touched import relevant_threads, threads_by_file, touched_threads
@@ -114,6 +114,8 @@ class ChangeView:
         # Whether the stack needs a rebase: None, 'base moved' or
         # 'conflicts'
         self._behind: str | None = None
+        # What the stack replaces on its base, see replacement(), '' for nothing
+        self._replaces = ''
         self._cache: tuple[Change | None, dict[Any, Any]] = (None, {})
         self._actions = self._action_table()
 
@@ -300,6 +302,8 @@ class ChangeView:
             None if change.is_submitted
             else 'conflicts' if any(other.rebase_is_requested for other in stack.changes)
             else 'base moved' if needs_rebase(self._repository, change.topic) else None)
+        rewrite = None if change.is_submitted else replacement(self._repository, change.topic)
+        self._replaces = rewrite.label() if rewrite is not None else ''
         self._diff.forget()
 
     def _switch_to(self, change_id: str) -> None:
@@ -491,7 +495,7 @@ class ChangeView:
         self._draw_header(area.width)
         if FILES in self._layout:
             self._stack_pane.draw(self._layout[STACK], STACK == self._focus, self._change_id,
-                                  change.base)
+                                  self._replaces or f'on {change.base}')
             self._message_pane.draw(self._layout[MESSAGE], MESSAGE == self._focus)
             self._files_pane.draw(self._layout[FILES], FILES == self._focus, change,
                                   self._compare, self._groups())
@@ -528,6 +532,10 @@ class ChangeView:
             out(0, max(width - len(version) - len(state) - len(behind) - 2, 1), behind,
                 self._interface.colour_pairs.attribute(0, 1 if 'conflicts' == self._behind
                                                        else 3) | curses.A_BOLD)
+        elif self._replaces:
+            behind = f' {self._replaces[0].upper()}{self._replaces[1:]} '
+            out(0, max(width - len(version) - len(state) - len(behind) - 2, 1), behind,
+                self._interface.colour_pairs.attribute(0, 8) | curses.A_BOLD)
         drafts = change.n_drafts()
         if drafts:
             # Unsent drafts, in the drafts' colour, so they aren't forgotten

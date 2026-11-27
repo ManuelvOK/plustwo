@@ -44,7 +44,7 @@ from plustwo.review.porting import comment_place, thread_place
 from plustwo.review.rebase_lines import rebase_lines
 from plustwo.review.reply import quick_approve, reply
 from plustwo.review.reviewed import is_approved, is_reviewed, toggle_approved, toggle_reviewed
-from plustwo.review.stacks import needs_rebase, stack_version
+from plustwo.review.stacks import needs_rebase, replacement, stack_version
 from plustwo.review.threads import (
     add_comment, add_message, delete_draft, edit_draft, toggle_draft_status)
 from plustwo.review.touched import touched_threads
@@ -70,6 +70,20 @@ THEMES = {'light': 'GitHub', 'dark': 'Monokai Extended'}
 
 Query = dict[str, str]
 
+
+
+def _replaces(repository: Repository, topic: str) -> str | None:
+    """Says what a stack replaces on its base branch, see replacement().
+
+    Args:
+        repository: the repository.
+        topic: the stack's topic.
+
+    Returns:
+        Like "replaces 3 changes on main", None for nothing.
+    """
+    rewrite = replacement(repository, topic)
+    return rewrite.label() if rewrite is not None else None
 
 class Server:
     """The repositories served and the caches the API keeps."""
@@ -176,6 +190,7 @@ class Server:
         return {'base': base_branch(repository),
                 'stacks': [{'topic': topic, 'base': changes[0]['base'],
                             'needs_rebase': needs_rebase(repository, topic),
+                            'replaces': _replaces(repository, topic),
                             'changes': changes} for topic, changes in stacks.items()]}
 
     def dashboard(self, _query: Query) -> dict[str, Any]:
@@ -205,6 +220,9 @@ class Server:
                   if not change.is_submitted and (
                       change.rebase_is_requested
                       or needs_rebase(change.repository, change.topic))}
+        replacing = {stack: _replaces(*stack) for stack in {
+            (change.repository, change.topic) for change in changes
+            if not change.is_submitted and (change.repository, change.topic) not in behind}}
         sections = []
         for section, entries in review_dashboard.dashboard(changes):
             sections.append({
@@ -216,6 +234,7 @@ class Server:
                      'repo': index.get(change.repository, 0),
                      'repo_name': names.get(change.repository, change.repository_name),
                      'needs_rebase': (change.repository, change.topic) in behind,
+                     'replaces': replacing.get((change.repository, change.topic)),
                      'your_turn': 'your-turn' in change.sections(current_user())}
                     for number, change in entries]})
         return {'sections': sections}
@@ -260,6 +279,7 @@ class Server:
                 'stack': [change_summary(other) for other in related_changes(change)],
                 'verified_required': change.needs_verified,
                 'problems': [] if change.is_submitted else change.submit_problems(),
+                'replaces': None if change.is_submitted else _replaces(repository, change.topic),
                 'files': files,
                 'comments': [{**comment_json(comment, message_patch_sets(
                     change, comment, int(query['b']) if query.get('b', '').isdigit() else None)),

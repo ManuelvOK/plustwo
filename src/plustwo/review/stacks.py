@@ -1,11 +1,59 @@
 # SPDX-License-Identifier: Zlib
 """Stacks: the uploaded commits of a topic and their base branch."""
 
+from dataclasses import dataclass, field
+from typing import Any
+
 from plustwo.config.settings import base_branch
+from plustwo.git.commits import CHANGE_ID_PATTERN, change_id_of
+from plustwo.git.notes import read_notes
 from plustwo.git.refs import (
-    NOTES_REF, PLUSTWO_PREFIX, REVIEW_BRANCH_PREFIX, STACK_BASE_PREFIX, STACK_PREFIX,
-    commits_between, is_ancestor, refs_with_prefix)
+    NOTES_REF, PATCH_SET_PREFIX, PLUSTWO_PREFIX, REVIEW_BRANCH_PREFIX, STACK_BASE_PREFIX,
+    STACK_PREFIX, commits_between, is_ancestor, refs_with_prefix)
 from plustwo.git.repository import Repository
+
+
+# git log's format for a commit, its parents and its Change-Ids, see
+# _log_entries()
+_LOG_FORMAT = '--format=%H%x1f%P%x1f%(trailers:key=Change-Id,valueonly,separator=%x1f)%x1e'
+
+
+@dataclass
+class Replacement:
+    """What a stack that brings back submitted changes replaces on its base
+    branch: it forks below their commits there, like an amend of commits
+    Gerrit merged. Submitting it writes its changes in place of their old
+    commits and replays the later base commits on top, see submit().
+
+    Attributes:
+        base: the base branch's short name.
+        fork: where the stack forks from the base branch.
+        replaced: the base commits from the fork point up to the last one
+            with a Change-Id of the stack, oldest first.
+        replayed: the base commits after them, oldest first.
+        missing: the replaced commits whose Change-Id is not in the stack,
+            which the stack has to take in first.
+        merges: the base commits after the fork point that are merges,
+            which a replay can't write.
+        stack_commits: each Change-Id of the stack, mapped to its commit.
+    """
+    base: str
+    fork: str
+    replaced: list[str]
+    replayed: list[str]
+    missing: list[str] = field(default_factory=list)
+    merges: list[str] = field(default_factory=list)
+    stack_commits: dict[str, str] = field(default_factory=dict)
+
+    def label(self) -> str:
+        """Says what the stack replaces, for display.
+
+        Returns:
+            Like "replaces 3 changes on main".
+        """
+        n_replaced = len(self.replaced)
+        return (f'replaces {n_replaced} change{"" if 1 == n_replaced else "s"} '
+                f'on {self.base}')
 
 
 def topics(repository: Repository) -> list[str]:
@@ -93,6 +141,7 @@ def base_branches(repository: Repository) -> list[str]:
 
 def needs_rebase(repository: Repository, topic: str) -> bool:
     """Tells whether a stack's base branch moved on since its last rebase.
+    A stack that replaces submitted changes needs none, see replacement().
 
     Args:
         repository: the repository.
@@ -101,21 +150,155 @@ def needs_rebase(repository: Repository, topic: str) -> bool:
     Returns:
         True if the base branch has commits the stack hasn't.
     """
-    return not is_ancestor(repository, stack_base(repository, topic), stack_ref(topic))
+    return not is_ancestor(repository, stack_base(repository, topic), stack_ref(topic)) \
+        and replacement(repository, topic) is None
 
 
-def stack_commits(repository: Repository, topic: str) -> list[str]:
+def _log_entries(repository: Repository, *arguments: str) -> list[tuple[str, list[str], str]]:
+    """Lists commits with their parents and Change-Ids.
+
+    Args:
+        repository: the repository.
+        *arguments: git log's arguments that name the commits.
+
+    Returns:
+        (commit, parents, first Change-Id or '') per commit, in git log's
+        order.
+    """
+    entries = []
+    output = repository.git('log', _LOG_FORMAT, *arguments, '--', check=False)
+    for record in filter(str.strip, output.split('\x1e')):
+        commit, parents, *change_ids = record.strip('\n').split('\x1f')
+        entries.append((commit, parents.split(), next(filter(None, change_ids), '')))
+    return entries
+
+
+def change_id_on_branch(repository: Repository, change_id: str, branch: str) -> str | None:
+    """Finds the newest commit of a branch with a Change-Id trailer.
+
+    Args:
+        repository: the repository.
+        change_id: the full Change-Id.
+        branch: the branch's short name.
+
+    Returns:
+        The commit, None if the branch has none.
+    """
+    if not CHANGE_ID_PATTERN.fullmatch(f'Change-Id: {change_id}'):
+        return None
+    commit = repository.git('log', '-1', '--format=%H', f'--grep=^Change-Id: {change_id}$',
+                            f'refs/heads/{branch}', '--', check=False)
+    return commit if commit and change_id_of(repository, commit) == change_id else None
+
+
+def first_own_commit(repository: Repository, base: str, entries: list[tuple[str, str]],
+                     notes: dict[str, dict[str, Any]], latest: dict[str, str]) -> int:
+    """Finds where a stack's own commits start among the commits between its
+    base branch and its top. After a rewrite of the base branch by hand,
+    the old base commits below a stack are no longer on it. They stop the
+    stack: the topmost commit without Change-Id, or with one that is on the
+    base branch and is not its change's open patch set (an older patch
+    set, or one with a submit record). So old submitted commits never
+    become part of a stack.
+
+    Args:
+        repository: the repository.
+        base: the base branch.
+        entries: (commit, Change-Id or '') per commit, oldest first.
+        notes: the commits' notes, those that have one.
+        latest: each Change-Id, mapped to its latest patch set's commit.
+
+    Returns:
+        The index of the first own commit, len(entries) for none.
+    """
+    for index in range(len(entries) - 1, -1, -1):
+        commit, change_id = entries[index]
+        if change_id and latest.get(change_id) == commit \
+                and 'submit' not in notes.get(commit, {}):
+            continue
+        if not change_id or change_id_on_branch(repository, change_id, base):
+            return index + 1
+    return 0
+
+
+def latest_patch_sets(repository: Repository) -> dict[str, str]:
+    """Reads the latest patch set of every change.
+
+    Args:
+        repository: the repository.
+
+    Returns:
+        Each Change-Id, mapped to its latest patch set's commit.
+    """
+    numbers: dict[str, tuple[int, str]] = {}
+    for ref, commit in refs_with_prefix(repository, PATCH_SET_PREFIX).items():
+        change_id, number = ref[len(PATCH_SET_PREFIX):].rsplit('/', 1)
+        if change_id not in numbers or int(number) > numbers[change_id][0]:
+            numbers[change_id] = (int(number), commit)
+    return {change_id: commit for change_id, (_, commit) in numbers.items()}
+
+
+def stack_commits(repository: Repository, topic: str, top: str | None = None) -> list[str]:
     """Lists the commits of an uploaded stack that are not on its base
-    branch.
+    branch, its own ones, see first_own_commit().
 
     Args:
         repository: the repository.
         topic: the stack's topic.
+        top: the stack's top, None for its ref.
 
     Returns:
         The commits, oldest first.
     """
-    return commits_between(repository, stack_base(repository, topic), stack_ref(topic))
+    base = stack_base(repository, topic)
+    entries = [(commit, change_id) for commit, _, change_id in _log_entries(
+        repository, '--reverse', f'refs/heads/{base}..{top or stack_ref(topic)}')]
+    if not entries:
+        return []
+    notes = read_notes(repository, [commit for commit, _ in entries])
+    start = first_own_commit(repository, base, entries, notes, latest_patch_sets(repository))
+    return [commit for commit, _ in entries[start:]]
+
+
+def replacement(repository: Repository, topic: str, top: str | None = None
+                ) -> Replacement | None:
+    """Finds what a stack replaces on its base branch, if it brings back
+    submitted changes: its own commits start at the fork point (the merge
+    base with the base branch), which is below the tip, and a base commit
+    after it has a Change-Id of the stack. The replaced range runs from the
+    fork point to the last such commit.
+
+    Args:
+        repository: the repository.
+        topic: the stack's topic.
+        top: the commit up to which the stack counts, as for a submit of a
+            change below the top. None for the stack's ref.
+
+    Returns:
+        The replacement, None for a stack that replaces nothing.
+    """
+    base = stack_base(repository, topic)
+    top = top or stack_ref(topic)
+    tip = repository.git('rev-parse', '--verify', '--quiet', f'refs/heads/{base}', check=False)
+    fork = repository.git('merge-base', tip, top, check=False) if tip else ''
+    if not fork or fork == tip:
+        return None
+    own = stack_commits(repository, topic, top)
+    if not own or repository.git('rev-parse', f'{own[0]}^', check=False) != fork:
+        return None
+    stack = {change_id_of(repository, commit) or '': commit for commit in own}
+    on_base = _log_entries(repository, '--reverse', f'{fork}..{tip}')
+    last = max((index for index, (_, _, change_id) in enumerate(on_base)
+                if change_id in stack), default=None)
+    if last is None:
+        return None
+    replaced = on_base[:last + 1]
+    return Replacement(
+        base, fork, [commit for commit, _, _ in replaced],
+        [commit for commit, _, _ in on_base[last + 1:]],
+        [commit for commit, _, change_id in replaced if change_id not in stack],
+        [commit for commit, parents, _ in on_base if len(parents) > 1],
+        {change_id: commit for change_id, commit in stack.items() if change_id})
 
 
 def topic_of_branch(branch: str) -> str:

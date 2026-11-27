@@ -22,7 +22,8 @@ from plustwo.model.move import Move
 from plustwo.model.vote import Vote
 from plustwo.review.patch_sets import add_patch_set, patch_sets_of
 from plustwo.review.setup import ensure_layout
-from plustwo.review.stacks import base_branches, stack_bases, stack_ref, topics
+from plustwo.review.stacks import (
+    base_branches, change_id_on_branch, first_own_commit, stack_bases, stack_ref, topics)
 
 
 # What an edit of update_change() returns
@@ -104,6 +105,8 @@ def _change_from(repository: Repository, commit: str, topic: str, note: dict[str
                   needs_verified=note.get('verified_required', False),
                   rebase_is_requested=note.get('rebase_requested', False),
                   rebased_patch_set=note.get('rebased_patch_set', 0),
+                  rebase_conflict=note.get('rebase_conflict', '') if note.get(
+                      'rebase_requested') else '',
                   uploads={int(number): time for number, time in note.get('uploads', {}).items()},
                   reviewed=note.get('reviewed', {}),
                   approved=note.get('approved', {}),
@@ -136,6 +139,8 @@ def note_of(change: Change) -> dict[str, Any]:
             'verified_required': change.needs_verified,
             'rebase_requested': change.rebase_is_requested,
             'rebased_patch_set': change.rebased_patch_set,
+            **({'rebase_conflict': change.rebase_conflict}
+               if change.rebase_is_requested and change.rebase_conflict else {}),
             'uploads': {str(number): time for number, time in change.uploads.items()},
             'reviewed': change.reviewed,
             'approved': change.approved,
@@ -161,19 +166,30 @@ def changes_in_stack(repository: Repository) -> list[Change]:
         ref, commit = line.split(' ')
         change_id, number = ref[len(PATCH_SET_PREFIX):].rsplit('/', 1)
         all_patch_sets.setdefault(change_id, {})[int(number)] = commit
-    stacks = []
     default = base_branch(repository)
     bases = stack_bases(repository)
+    # (commit, subject, Change-Id or '') per commit, oldest first, per topic
+    entries: dict[str, list[tuple[str, str, str]]] = {}
     for topic in topics(repository):
-        base = bases.get(topic, default)
         output = repository.git('log', '--reverse', '--format=%H%x1f%s%x1f%B%x1e',
-                                f'{base}..{stack_ref(topic)}', check=False)
+                                f'{bases.get(topic, default)}..{stack_ref(topic)}', check=False)
         for entry in filter(str.strip, output.split('\x1e')):
             commit, subject, body = entry.strip('\n').split('\x1f', 2)
             match = CHANGE_ID_PATTERN.search(body)
-            if match:
-                stacks.append((topic, commit, subject, match.group(1)))
-    notes = read_notes(repository, [commit for _, commit, _, _ in stacks])
+            entries.setdefault(topic, []).append((commit, subject,
+                                                  match.group(1) if match else ''))
+    notes = read_notes(repository, [commit for commits in entries.values()
+                                    for commit, _, _ in commits])
+    latest = {change_id: patch_sets[max(patch_sets)]
+              for change_id, patch_sets in all_patch_sets.items()}
+    stacks = []
+    for topic, commits in entries.items():
+        # Old base commits below the stack after a rewrite of the base
+        start = first_own_commit(repository, bases.get(topic, default),
+                                 [(commit, change_id) for commit, _, change_id in commits],
+                                 notes, latest)
+        stacks += [(topic, commit, subject, change_id)
+                   for commit, subject, change_id in commits[start:] if change_id]
     changes = [change_from(repository, commit, topic, notes.get(commit, {}), change_id, subject,
                            all_patch_sets.get(change_id, {}))
                for topic, commit, subject, change_id in stacks]
@@ -511,18 +527,14 @@ def _base_commit(repository: Repository, change_id: str) -> tuple[str, str] | No
     Returns:
         (commit, base branch), None if no base branch has one.
     """
-    if not CHANGE_ID_PATTERN.fullmatch(f'Change-Id: {change_id}'):
-        return None
     newest: tuple[int, str, str] | None = None
     for base in base_branches(repository):
-        output = repository.git('log', '-1', '--format=%ct %H', f'--grep=^Change-Id: {change_id}$',
-                                f'refs/heads/{base}', '--', check=False)
-        if not output:
+        commit = change_id_on_branch(repository, change_id, base)
+        if commit is None:
             continue
-        moment, commit = output.split(' ')
-        if change_id_of(repository, commit) == change_id and (
-                newest is None or int(moment) > newest[0]):
-            newest = (int(moment), commit, base)
+        moment = int(repository.git('log', '-1', '--format=%ct', commit))
+        if newest is None or moment > newest[0]:
+            newest = (moment, commit, base)
     return None if newest is None else (newest[1], newest[2])
 
 

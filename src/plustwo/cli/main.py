@@ -247,7 +247,7 @@ from plustwo.review.pull import pull
 from plustwo.review.rebase import rebase_stack
 from plustwo.review.setup import add_change_id, ensure_layout, init_repository
 from plustwo.review.stacks import stack_base, topic_of_branch
-from plustwo.review.submit import submit
+from plustwo.review.submit import published_upstream, rewrite_of, submit
 from plustwo.review.threads import add_comment, add_message, set_status, status_name
 from plustwo.review.upload import upload
 from plustwo.review.votes import require_verified, set_vote
@@ -455,8 +455,19 @@ def _submit_command(arguments: Arguments) -> None:
         arguments: the command line, with change.
     """
     change = find_change_anywhere(arguments.change)
+    rewrite = rewrite_of(change)
+    upstream = published_upstream(change.repository, rewrite) if rewrite else None
     submitted = submit(change.repository, change.change_id)
-    print('Submitted: ' + ', '.join(change.short_id() for change in submitted))
+    print('Submitted: ' + ', '.join(change.short_id() for change in submitted.changes))
+    if rewrite is not None:
+        print(f'{rewrite.base} rewritten: replaced {len(rewrite.replaced)}, replayed '
+              f'{len(rewrite.replayed)}' + (f', rewrote published history of {upstream}'
+                                             if upstream else ''))
+    for topic in submitted.moved:
+        print(f'{topic}: moved onto the rewritten {change.base}')
+    for topic in submitted.conflicted:
+        print(f'{topic}: conflicts with the rewritten {change.base}, the author is asked to '
+              'rebase')
 
 
 def _comment_command(arguments: Arguments) -> None:

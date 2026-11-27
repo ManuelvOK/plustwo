@@ -56,6 +56,22 @@ every command and docs/architecture.md for the layers of the code.
 - `refs/plustwo/stacks/<topic>`: the uploaded stacks, the "server". The
   reviewer's actions change only these refs and the base branch, never a
   local branch or checkout. `plustwo pull` brings them to the author.
+  A stack's own commits stop at the topmost commit below it without
+  Change-Id, or whose Change-Id is on the base and that is not its
+  change's open patch set (`first_own_commit()`), so old commits left
+  below a stack by a rewrite of the base never join it.
+- Replacing stacks (`replacement()` in review/stacks.py): a stack that
+  forks below the base tip and whose Change-Ids are on the base after the
+  fork point brings back submitted changes. It replaces the base commits
+  from the fork point to the last one with its Change-Ids (all of them
+  must be in the stack), shows "replaces N changes on <base>", never
+  "needs rebase", and `rebase` refuses it. submit writes it in place:
+  the later base commits are replayed onto it with merge-tree, the base
+  moves by `reset --keep` (checked out here) or `update-ref` with a
+  reflog message, other stacks that forked from a rewritten commit move
+  onto its new counterpart (new patch sets, or a rebase request). A
+  conflict changes nothing and puts `rebase_conflict` ("<short>
+  <subject>" of the base commit) next to `rebase_requested`.
 - `refs/plustwo/bases/<topic>`: the base branch of a stack, a symbolic
   ref to `refs/heads/<base>`, like Gerrit's target branch. upload records
   the uploader's `review.base`, an upload with another base moves the

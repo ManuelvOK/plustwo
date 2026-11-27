@@ -14,7 +14,7 @@ from plustwo.review.changes import all_changes
 from plustwo.review.compare import diff_command
 from plustwo.review.dashboard import dashboard
 from plustwo.review.labels import comment_counts, version_label
-from plustwo.review.stacks import needs_rebase
+from plustwo.review.stacks import needs_rebase, replacement
 from plustwo.tui.change_actions import (
     approve, rebase_with_confirmation, submit_with_confirmation, vote_action)
 from plustwo.tui.change_view import ChangeView
@@ -56,6 +56,9 @@ class StackView:
         self._changes: list[Change] = []
         # The stacks the base branch moved away from: (repository, topic)
         self._behind: set[tuple[Repository, str]] = set()
+        # Stacks that replace submitted changes on their base, see
+        # replacement()
+        self._replacing: set[tuple[Repository, str]] = set()
         # The sections of each change and the folded sections, see reload()
         self._sections: list[list[str]] = []
         self._folded: set[str] = set()
@@ -106,6 +109,10 @@ class StackView:
                         if not change.is_submitted and (
                             change.rebase_is_requested
                             or needs_rebase(change.repository, change.topic))}
+        self._replacing = {
+            stack for stack in {(change.repository, change.topic) for change in self._changes
+                                if not change.is_submitted}
+            if stack not in self._behind and replacement(*stack) is not None}
         # What draw() needs, so drawing runs no git command
         self._folded = folded = folded_sections()
         user = current_user()
@@ -191,7 +198,10 @@ class StackView:
             is_behind = (change.repository, change.topic) in self._behind
             out(row, 29, f'{("↻ " if is_behind else "") + change.topic:<14.14} ',
                 attributes | (curses.color_pair(3) if is_behind else secondary_text))
-            out(row, 44, f'{change.base:<10.10} ', attributes | secondary_text)
+            # ⇄: the stack replaces submitted changes on its base
+            is_replacing = (change.repository, change.topic) in self._replacing
+            out(row, 44, f'{("⇄ " if is_replacing else "") + change.base:<10.10} ',
+                attributes | secondary_text)
             out(row, 55, f'{change.subject:<{subject_width}.{subject_width}} ', attributes | dim)
             column = 56 + subject_width
             out(row, column, f'{version_label(change):<5} ', attributes | secondary_text)

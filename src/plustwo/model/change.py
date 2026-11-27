@@ -44,6 +44,9 @@ class Change:
         rebase_is_requested: whether the reviewer's rebase failed with
             conflicts, so the author has to do it. Kept on the top change of
             the stack (note key rebase_requested).
+        rebase_conflict: the base commit a submit couldn't replay onto the
+            stack, "<short> <subject>", with rebase_is_requested: the author
+            takes it into the stack (note key rebase_conflict). '' for none.
         rebased_patch_set: the patch set the reviewer's last rebase made, 0
             if none.
         uploads: each patch set's number, mapped to its upload time in
@@ -79,6 +82,7 @@ class Change:
     needs_verified: bool = False
     rebase_is_requested: bool = False
     rebased_patch_set: int = 0
+    rebase_conflict: str = ''
     uploads: dict[int, int] = field(default_factory=dict)
     reviewed: dict[str, str] = field(default_factory=dict)
     approved: dict[str, str] = field(default_factory=dict)
