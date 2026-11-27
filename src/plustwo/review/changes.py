@@ -13,14 +13,14 @@ from plustwo.git.errors import ChangeError
 from plustwo.git.lock import review_lock
 from plustwo.git.notes import read_note, read_notes, write_note
 from plustwo.git.refs import (
-    PATCH_SET_PREFIX, commits_between, current_branch, is_ancestor, refs_with_prefix)
+    PATCH_SET_PREFIX, commits_between, current_branch, refs_with_prefix)
 from plustwo.git.repository import Repository
 from plustwo.model.change import Change
 from plustwo.model.comment import OLD_STATUSES, RESOLVED, Comment
 from plustwo.model.message import Message
 from plustwo.model.move import Move
 from plustwo.model.vote import Vote
-from plustwo.review.patch_sets import patch_sets_of
+from plustwo.review.patch_sets import add_patch_set, patch_sets_of
 from plustwo.review.setup import ensure_layout
 from plustwo.review.stacks import base_branches, stack_bases, stack_ref, topics
 
@@ -242,8 +242,7 @@ def find_change_anywhere(reference: str) -> Change:
 
 
 def submitted_change(repository: Repository, reference: str) -> Change:
-    """Finds a submitted change by its patch sets, whose newest one is on a
-    base branch. Its review is the note of that commit.
+    """Finds a submitted change, see submitted_changes_in().
 
     Args:
         repository: the repository.
@@ -255,7 +254,7 @@ def submitted_change(repository: Repository, reference: str) -> Change:
     Raises:
         ChangeError: no submitted change or several fit.
     """
-    return _submitted_in([repository], reference)
+    return submitted_changes_in([repository], reference)
 
 
 def submitted_change_anywhere(reference: str) -> Change:
@@ -276,11 +275,14 @@ def submitted_change_anywhere(reference: str) -> Change:
     repositories = [repository for repository in review_repositories()
                     if not colon or name in (repository.path.name, next(
                         (key for key, value in registered.items() if value == repository), None))]
-    return _submitted_in(repositories, reference)
+    return submitted_changes_in(repositories, reference)
 
 
-def _submitted_in(repositories: list[Repository], reference: str) -> Change:
-    """Finds a submitted change in some repositories.
+def submitted_changes_in(repositories: list[Repository], reference: str) -> Change:
+    """Finds a submitted change in some repositories: it has patch sets, is
+    in no open stack, and a commit with its Change-Id is on a base branch,
+    anywhere in its history. So a rebase of the base branch after the
+    submit doesn't lose it, see submitted_from().
 
     Args:
         repositories: the repositories to search.
@@ -295,27 +297,128 @@ def _submitted_in(repositories: list[Repository], reference: str) -> Change:
     prefix = reference.rpartition(':')[2]
     found = []
     for repository in repositories:
-        output = repository.git('for-each-ref', '--format=%(refname)', PATCH_SET_PREFIX,
-                                check=False)
-        ids = {ref[len(PATCH_SET_PREFIX):].rsplit('/', 1)[0]
-               for ref in filter(None, output.split('\n'))}
-        found += [(repository, change_id) for change_id in ids if change_id.startswith(prefix)]
+        ids = {change_id for change_id in _patch_set_change_ids(repository)
+               if change_id.startswith(prefix)}
+        if ids:
+            ids -= {change.change_id for change in changes_in_stack(repository)}
+        for change_id in sorted(ids):
+            on_base = _base_commit(repository, change_id)
+            if on_base is not None:
+                found.append((repository, change_id, *on_base))
     if len(found) > 1:
         raise ChangeError(f'"{reference}" fits several changes, give more of the Change-Id')
-    if found:
-        repository, change_id = found[0]
-        patch_sets = patch_sets_of(repository, change_id)
-        commit = patch_sets[max(patch_sets)]
-        base = next((branch for branch in base_branches(repository)
-                     if is_ancestor(repository, commit, branch)), None)
-        if base is not None:
-            change = change_from(repository, commit, '', read_note(repository, commit), change_id,
-                                 patch_sets=patch_sets)
-            change.is_submitted = True
-            change.base = base
-            change.repository_name = repository.path.name
-            return change
-    raise ChangeError(f'no change with a Change-Id starting with "{prefix}"')
+    if not found:
+        raise ChangeError(f'no change with a Change-Id starting with "{prefix}"')
+    return submitted_from(*found[0])
+
+
+def _patch_set_change_ids(repository: Repository) -> set[str]:
+    """Lists the Change-Ids that have patch sets.
+
+    Args:
+        repository: the repository.
+
+    Returns:
+        The Change-Ids.
+    """
+    output = repository.git('for-each-ref', '--format=%(refname)', PATCH_SET_PREFIX, check=False)
+    return {ref[len(PATCH_SET_PREFIX):].rsplit('/', 1)[0]
+            for ref in filter(None, output.split('\n'))}
+
+
+def _base_commit(repository: Repository, change_id: str) -> tuple[str, str] | None:
+    """Finds the newest commit with a Change-Id trailer on a base branch.
+
+    Args:
+        repository: the repository.
+        change_id: the full Change-Id.
+
+    Returns:
+        (commit, base branch), None if no base branch has one.
+    """
+    if not CHANGE_ID_PATTERN.fullmatch(f'Change-Id: {change_id}'):
+        return None
+    newest: tuple[int, str, str] | None = None
+    for base in base_branches(repository):
+        output = repository.git('log', '-1', '--format=%ct %H', f'--grep=^Change-Id: {change_id}$',
+                                f'refs/heads/{base}', '--', check=False)
+        if not output:
+            continue
+        moment, commit = output.split(' ')
+        if change_id_of(repository, commit) == change_id and (
+                newest is None or int(moment) > newest[0]):
+            newest = (int(moment), commit, base)
+    return None if newest is None else (newest[1], newest[2])
+
+
+def submitted_from(repository: Repository, change_id: str, commit: str, base: str,
+                   has_lock: bool = False) -> Change:
+    """Reads a submitted change whose commit on the base branch is known.
+    Its review is the note of its latest patch set. A commit on the base
+    that is no patch set yet, as after an amend or a rebase of the base
+    branch, becomes the next one with that note, like Gerrit does when a
+    direct push closes a change with a commit it doesn't know.
+
+    Args:
+        repository: the repository.
+        change_id: the full Change-Id.
+        commit: the change's commit on the base branch.
+        base: the base branch.
+        has_lock: whether the caller holds review_lock() already.
+
+    Returns:
+        The change, marked submitted.
+    """
+    patch_sets = patch_sets_of(repository, change_id)
+    if commit not in patch_sets.values():
+        if not has_lock:
+            with review_lock(repository):
+                return submitted_from(repository, change_id, commit, base, True)
+        latest = patch_sets[max(patch_sets)]
+        note = read_note(repository, latest)
+        change = change_from(repository, commit, '', note, change_id, patch_sets=patch_sets)
+        add_patch_set(change)
+        write_note(repository, commit, submitted_note(change, note))
+    else:
+        latest = patch_sets[max(patch_sets)]
+        note = read_note(repository, latest)
+        change = change_from(repository, latest, '', note, change_id, patch_sets=patch_sets)
+    return _mark_submitted(change, note, base)
+
+
+def _mark_submitted(change: Change, note: dict[str, Any], base: str) -> Change:
+    """Marks a change submitted, with the topic of its submit record.
+
+    Args:
+        change: the change, changed in place.
+        note: its note, with the submit record if there is one.
+        base: the base branch it is on.
+
+    Returns:
+        The change.
+    """
+    change.is_submitted = True
+    change.base = base
+    change.topic = (note.get('submit') or {}).get('topic', '') or change.topic
+    change.repository_name = change.repository.path.name
+    return change
+
+
+def submitted_note(change: Change, old: dict[str, Any]) -> dict[str, Any]:
+    """Writes the note of a submitted change, keeping the submit record of
+    its old note, see submit().
+
+    Args:
+        change: the change.
+        old: the note it was read from.
+
+    Returns:
+        The note's JSON object.
+    """
+    note = note_of(change)
+    if 'submit' in old:
+        note['submit'] = old['submit']
+    return note
 
 
 def _find_in(changes: list[Change], reference: str) -> Change:

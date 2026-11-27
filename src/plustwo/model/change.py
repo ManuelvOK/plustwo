@@ -54,8 +54,8 @@ class Change:
             a hash of the file's diff, like reviewed.
         uploaders: each patch set's number, mapped to who uploaded it, see
             current_user().
-        is_submitted: whether the change was found on the base branch by
-            submitted_change(), not in a stack.
+        is_submitted: whether the change is in no open stack and a commit
+            with its Change-Id is on a base branch, see submitted_from().
         is_wip: whether the change is work in progress, like Gerrit's WIP:
             shown, but not to be reviewed (note key wip).
         repository_name: the repository's registered name, for showing

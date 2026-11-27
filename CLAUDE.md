@@ -39,8 +39,10 @@ every command and docs/architecture.md for the layers of the code.
   label names and vote rules follow Gerrit, so commits can go to a real
   Gerrit later. Check how Gerrit does something before inventing a variant.
 - The state of a change comes from git, not from a flag: New (no patch set),
-  In-Review (has one), Submitted (on the base branch, then gone from the
-  list).
+  In-Review (has one, in an open stack), Submitted (in no open stack, and a
+  commit with its `Change-Id:` trailer is on a base branch, then gone from
+  the list). Found by the trailer, not by ancestry, so a rebase of the base
+  branch after the submit keeps it Submitted.
 - Every write of a review note holds `.git/git-change.lock`, because the
   interface and the author write at the same time.
 - The commit-msg hook calls `plustwo` through PATH, else `git-change`, so
@@ -59,7 +61,10 @@ every command and docs/architecture.md for the layers of the code.
   one the setting. It stays after a submit, so `show` finds submitted
   changes on it. Delete it with `git symbolic-ref --delete`, never
   `update-ref -d` (that deletes the branch).
-- `refs/plustwo/patchsets/<Change-Id>/<n>`: the patch sets.
+- `refs/plustwo/patchsets/<Change-Id>/<n>`: the patch sets. A submitted
+  change whose commit on the base is no patch set (an amend or rebase of
+  the base) gets it as the next one with the latest note, like Gerrit
+  does for a direct push, when it is looked up.
 - Older repositories (`refs/patchsets/`, local `review/*` branches) are
   migrated on first use, `plustwo init` removes the old patch set refs.
 - `refs/notes/review`: one JSON note per commit with comment threads and
