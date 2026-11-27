@@ -43,7 +43,8 @@ Usage:
     plustwo unregister NAME             forgets a registered repository
     plustwo repos                       the registered repositories
     plustwo list [--list L]             the dashboard: Your turn, Has drafts,
-                                        Work in progress, Outgoing, Incoming
+                                        Work in progress, Outgoing, Incoming,
+                                        Recently submitted
     plustwo abandon [REPO:]TOPIC        abandons a stack, restore brings it
     plustwo restore [REPO:]TOPIC        back
     plustwo show CHANGE [--ported]      comment threads of a change, also
@@ -180,6 +181,8 @@ plustwo config changes them, git config --file works too. Settings:
                                         Older versions used the git config
                                         change.base, still read, which init
                                         moves out of .git/config.
+    review.submitted-days               how many days the dashboard lists
+                                        submitted changes, default 28
     keys.preset                         the interface's keys: vim (the
                                         default), emacs or gerrit
     keys.ACTION                         keys of one action of the

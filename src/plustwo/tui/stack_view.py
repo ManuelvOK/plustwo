@@ -77,7 +77,7 @@ class StackView:
         else:
             entries = [(('open',), 'open')]
             change = self._selected_change()
-            if change is not None:
+            if change is not None and not change.is_submitted:
                 if not change.submit_problems():
                     entries.append((('submit',), 'submit'))
                 elif not change.is_approved(CODE_REVIEW):
@@ -100,11 +100,12 @@ class StackView:
         sections.
         """
         selected = self._rows[self._selected] if self._selected < len(self._rows) else None
-        self._changes = all_changes(self._interface.list_name)
+        self._changes = all_changes(self._interface.list_name, with_submitted=True)
         # Stacks the base branch moved away from, marked in the topic column
         self._behind = {(change.repository, change.topic) for change in self._changes
-                        if change.rebase_is_requested
-                        or needs_rebase(change.repository, change.topic)}
+                        if not change.is_submitted and (
+                            change.rebase_is_requested
+                            or needs_rebase(change.repository, change.topic))}
         # What draw() needs, so drawing runs no git command
         self._folded = folded = folded_sections()
         user = current_user()
@@ -147,8 +148,9 @@ class StackView:
         title = 'plustwo' + (f'  list {self._interface.list_name}'
                              if self._interface.list_name else '')
         out(0, 1, title, bar | curses.A_BOLD)
-        n_repositories = len({change.repository for change in self._changes})
-        right = f'{len(self._changes)} in review in {n_repositories} repo(s)' + (
+        in_review = [change for change in self._changes if not change.is_submitted]
+        n_repositories = len({change.repository for change in in_review})
+        right = f'{len(in_review)} in review in {n_repositories} repo(s)' + (
             f', your turn on {n_users_turns}' if n_users_turns else '') + ' '
         out(0, max(area.width - len(right), 1), right, bar)
         subject_width = max(area.width - 115, 16)
@@ -181,7 +183,9 @@ class StackView:
             secondary_text = self._interface.dim(attributes)
             dim = secondary_text if change.is_wip else 0
             out(row, 1, ' ' * (area.width - 2), attributes)
-            out(row, 1, f'{row_content[1] + 1:>3}  ', attributes | dim)
+            # Numbers count the changes in review, see all_changes()
+            number = '' if change.is_submitted else row_content[1] + 1
+            out(row, 1, f'{number:>3}  ', attributes | dim)
             out(row, 6, f'{change.short_id():<9} ', attributes | secondary_text)
             out(row, 16, f'{change.repository_name:<12.12} ', attributes | dim)
             is_behind = (change.repository, change.topic) in self._behind
@@ -203,7 +207,8 @@ class StackView:
             # The same rule as the Your turn section: "you" there and here
             users_turn = (('▶ submit' if SUBMITTABLE == turn else '▶ you') if is_users_turn
                           else None)
-            out(row, column, f'{users_turn or _TURN_LABELS.get(turn, turn):<10} ',
+            turn_label = '' if change.is_submitted else users_turn or _TURN_LABELS.get(turn, turn)
+            out(row, column, f'{turn_label:<10} ',
                 attributes | (curses.A_BOLD | curses.color_pair(3) if is_users_turn
                               else secondary_text))
             out(row, column + 11, comment_counts(change, is_short=True),

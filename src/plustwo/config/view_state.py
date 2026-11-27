@@ -5,11 +5,12 @@ from plustwo.config.state import set_state, state_values
 
 
 # The dashboard's sections, in their default order
-_DASHBOARD_SECTIONS = ('your-turn', 'drafts', 'wip', 'outgoing', 'incoming')
+_DASHBOARD_SECTIONS = ('your-turn', 'drafts', 'wip', 'outgoing', 'incoming', 'submitted')
 
 # Each dashboard section, mapped to its title
 SECTION_TITLES = {'your-turn': 'Your turn', 'drafts': 'Has drafts', 'wip': 'Work in progress',
-                  'outgoing': 'Outgoing', 'incoming': 'Incoming'}
+                  'outgoing': 'Outgoing', 'incoming': 'Incoming',
+                  'submitted': 'Recently submitted'}
 
 
 def dashboard_order() -> list[str]:

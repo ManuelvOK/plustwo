@@ -291,7 +291,7 @@ class ChangeView:
             other for other in changes_in_stack(self._repository) if other.topic == change.topic]
         if STACK != self._focus:
             stack.index = stack.row_of(self._change_id)
-        stack.marks = stack_marks(stack.changes)
+        stack.marks = {} if change.is_submitted else stack_marks(stack.changes)
         self._message_pane.message = commit_message_parts(self._repository, change.commit)
         # Where it is the user's turn, like the dashboard's "▶ you"
         user = current_user()

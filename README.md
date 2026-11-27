@@ -99,18 +99,19 @@ repository (it wins).
     plustwo config review.base develop
     plustwo config                    # lists all settings
 
-| #   | Key               | Meaning                                                  |
-|-----|-------------------|----------------------------------------------------------|
-| 1   | `review.base`     | the base branch, default `main`                          |
-| 2   | `keys.preset`     | `vim` (default), `emacs` or `gerrit`                     |
-| 3   | `keys.<action>`   | keys of one action, e.g. `keys.reply = R`, see `?`       |
-| 4   | `diff.whitespace` | `none`, `trailing`, `changed` or `all`, `W` cycles them  |
-| 5   | `checks.command`  | a check run after every upload, votes Verified           |
-| 6   | `checks.setup`    | run before the check, e.g. a submodule update            |
-| 7   | `tui.sidebar`     | `auto` (hidden below 100 columns), `shown` or `hidden`   |
-| 8   | `tui.dim-colour`  | grey of secondary text, palette index, default `246`     |
-| 9   | `tui.colours`     | `auto`, `true` (needs a `-direct` terminfo) or `256`     |
-| 10  | `tui.background`  | terminal background `#rrggbb`, else asked, else black    |
+| #  | Key                     | Meaning                                                  |
+|----|-------------------------|----------------------------------------------------------|
+| 1  | `review.base`           | the base branch, default `main`                          |
+| 2  | `keys.preset`           | `vim` (default), `emacs` or `gerrit`                     |
+| 3  | `keys.<action>`         | keys of one action, e.g. `keys.reply = R`, see `?`       |
+| 4  | `diff.whitespace`       | `none`, `trailing`, `changed` or `all`, `W` cycles them  |
+| 5  | `checks.command`        | a check run after every upload, votes Verified           |
+| 6  | `checks.setup`          | run before the check, e.g. a submodule update            |
+| 7  | `tui.sidebar`           | `auto` (hidden below 100 columns), `shown` or `hidden`   |
+| 8  | `tui.dim-colour`        | grey of secondary text, palette index, default `246`     |
+| 9  | `tui.colours`           | `auto`, `true` (needs a `-direct` terminfo) or `256`     |
+| 10 | `tui.background`        | terminal background `#rrggbb`, else asked, else black    |
+| 11 | `review.submitted-days` | days the dashboard lists submitted changes, default `28` |
 
 A check runs in its own worktree (`.git/plustwo/check`) at the stack's top
 change, so no checkout is touched. A newer upload stops a running one.

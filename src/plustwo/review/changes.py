@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from plustwo.config.registry import registered_repositories, review_repositories
-from plustwo.config.settings import base_branch
+from plustwo.config.settings import base_branch, submitted_days
 from plustwo.git.commits import CHANGE_ID_PATTERN, change_id_of
 from plustwo.git.errors import ChangeError
 from plustwo.git.lock import review_lock
@@ -214,12 +214,68 @@ def closed_changes(repository: Repository, in_review: set[str]) -> list[Change]:
     return changes
 
 
-def all_changes(list_name: str | None = None) -> list[Change]:
+def recently_submitted(repository: Repository, in_review: set[str] | None = None
+                       ) -> list[Change]:
+    """Reads the changes submitted recently, like Gerrit's Recently closed:
+    a commit on a base branch from the last review.submitted-days days
+    has their Change-Id, they have patch sets and are in no open stack.
+    One git log per base branch. A commit that is no patch set yet
+    becomes one, see submitted_from().
+
+    Args:
+        repository: the repository.
+        in_review: the Change-Ids of the changes in the open stacks, None
+            to read them.
+
+    Returns:
+        The changes, marked submitted, the newest commit first.
+    """
+    if in_review is None:
+        in_review = {change.change_id for change in changes_in_stack(repository)}
+    all_patch_sets: dict[str, dict[int, str]] = {}
+    for ref, commit in refs_with_prefix(repository, PATCH_SET_PREFIX).items():
+        change_id, number = ref[len(PATCH_SET_PREFIX):].rsplit('/', 1)
+        if change_id not in in_review:
+            all_patch_sets.setdefault(change_id, {})[int(number)] = commit
+    # Each Change-Id, mapped to (time, commit, base branch, subject)
+    found: dict[str, tuple[int, str, str, str]] = {}
+    for base in base_branches(repository):
+        output = repository.git(
+            'log', f'--since={submitted_days(repository)}.days.ago',
+            '--format=%H%x1f%ct%x1f%s%x1f%(trailers:key=Change-Id,valueonly,separator=%x1f)%x1e',
+            f'refs/heads/{base}', '--', check=False)
+        for record in filter(str.strip, output.split('\x1e')):
+            commit, moment, subject, *change_ids = record.strip('\n').split('\x1f')
+            for change_id in change_ids:
+                # The newest commit wins, git log lists it first.
+                if change_id in all_patch_sets and (change_id not in found
+                                                    or int(moment) > found[change_id][0]):
+                    found[change_id] = (int(moment), commit, base, subject)
+    latest = {change_id: all_patch_sets[change_id][max(all_patch_sets[change_id])]
+              for change_id in found}
+    notes = read_notes(repository, list(latest.values()))
+    changes = []
+    for change_id, (_, commit, base, subject) in sorted(found.items(),
+                                                        key=lambda item: -item[1][0]):
+        if commit not in all_patch_sets[change_id].values():
+            changes.append(submitted_from(repository, change_id, commit, base))
+            continue
+        note = notes.get(latest[change_id], {})
+        change = change_from(repository, latest[change_id], '', note, change_id, subject,
+                             all_patch_sets[change_id])
+        changes.append(_mark_submitted(change, note, base))
+    return changes
+
+
+def all_changes(list_name: str | None = None, with_submitted: bool = False) -> list[Change]:
     """Reads the changes of every repository reviews are shown for, see
     review_repositories().
 
     Args:
         list_name: the list of repositories, None for all.
+        with_submitted: whether the recently submitted changes follow, see
+            recently_submitted(). They come after all changes in review,
+            so the overview numbers of those stay the same.
 
     Returns:
         The changes, repository by repository. Each change knows its
@@ -227,11 +283,16 @@ def all_changes(list_name: str | None = None) -> list[Change]:
     """
     names = {repository: name for name, repository in registered_repositories().items()}
     changes = []
+    submitted = []
     for repository in review_repositories(list_name):
-        for change in changes_in_stack(repository):
-            change.repository_name = names.get(repository, change.repository_name)
-            changes.append(change)
-    return changes
+        in_review = changes_in_stack(repository)
+        if with_submitted:
+            submitted += recently_submitted(repository,
+                                            {change.change_id for change in in_review})
+        changes += in_review
+    for change in changes + submitted:
+        change.repository_name = names.get(change.repository, change.repository_name)
+    return changes + submitted
 
 
 def find_change(repository: Repository, reference: str) -> Change:

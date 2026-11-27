@@ -20,7 +20,7 @@ def print_overview(arguments: argparse.Namespace) -> None:
     Args:
         arguments: the command line, with list.
     """
-    changes = all_changes(arguments.list)
+    changes = all_changes(arguments.list, with_submitted=True)
     folded = folded_sections()
     for section, rows in dashboard(changes):
         is_folded = section in folded
@@ -30,10 +30,14 @@ def print_overview(arguments: argparse.Namespace) -> None:
         if not rows:
             print('     (none)')
         for number, change in rows:
-            print(f'{number:>4}  {change.short_id()}  {change.repository_name:<12.12} '
+            # Numbers count the changes in review, submitted ones go by
+            # their Change-Id.
+            shown_number = '' if change.is_submitted else number
+            print(f'{shown_number:>4}  {change.short_id()}  {change.repository_name:<12.12} '
                   f'{change.topic:<14.14} {"→ " + change.base:<12.12} {change.subject:<40.40}  '
                   f'{vote_label(change, CODE_REVIEW):>2} {vote_label(change, VERIFIED):>2}  '
-                  f'{change.turn():<11}  {comment_counts(change)}')
+                  f'{"" if change.is_submitted else change.turn():<11}  '
+                  f'{comment_counts(change)}')
 
 
 def print_comments(arguments: argparse.Namespace) -> None:

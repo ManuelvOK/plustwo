@@ -43,6 +43,7 @@ class SubmittedTest(unittest.TestCase):
         repo.commit('b.txt', 'b\n', 'Add b')
         repo.change('upload')
         repo.change('comment', '2', 'b.txt:1', 'Fine for now', '--resolved')
+        time.sleep(1.1)  # times are seconds, the submit is later
         repo.approve('1')
         repo.approve('2')
         self.assertIn('Submitted', repo.change('submit', '2'))
@@ -156,6 +157,13 @@ class SubmittedTest(unittest.TestCase):
                     return error.code, json.loads(error.read())
 
         try:
+            _, dashboard = request('/api/dashboard')
+            section = next(section for section in dashboard['sections']
+                           if 'submitted' == section['name'])
+            self.assertEqual('Recently submitted', section['title'])
+            self.assertEqual([(None, change_id)] * 1,
+                             [(row['number'], row['id']) for row in section['changes']
+                              if row['id'] == change_id])
             status, change = request(f'/api/change?id={change_id}')
             self.assertEqual(200, status, change)
             self.assertTrue(change['submitted'])
@@ -178,6 +186,38 @@ class SubmittedTest(unittest.TestCase):
         show = repo.change('show', change_id[:8])
         self.assertIn('Why?', show)
         self.assertIn('From Gerrit', show)
+
+    def test_recently_submitted(self):
+        repo = self.repo
+        repo.git('switch', '--quiet', '-c', 'feature')
+        repo.commit('a.txt', 'a\n', 'Add a')
+        repo.commit('b.txt', 'b\n', 'Add b')
+        repo.change('upload')
+        repo.approve('1')
+        repo.change('submit', '1')
+        submitted_id, open_id = [
+            repo.git('log', '-1', '--format=%(trailers:key=Change-Id,valueonly)', commit)[:8]
+            for commit in ('HEAD~1', 'HEAD')]
+        listing = repo.change('list').split('\n')
+        section = listing.index(next(line for line in listing
+                                     if line.startswith('Recently submitted')))
+        self.assertEqual('Recently submitted (1)', listing[section])
+        row = listing[section + 1]
+        self.assertIn(submitted_id, row)
+        self.assertIn('Add a', row)
+        # Numbers count the changes in review only
+        self.assertTrue(row.startswith('      '), row)
+        self.assertIn(open_id, repo.change('show', '1'))
+        # Out of the window: not listed, still found by its Change-Id
+        repo.change('config', 'review.submitted-days', '0')
+        time.sleep(1.1)
+        listing = repo.change('list')
+        self.assertIn('Recently submitted (0)', listing)
+        self.assertNotIn(submitted_id, listing)
+        self.assertIn('(Submitted)', repo.change('show', submitted_id))
+        # A whole number only
+        repo.change('config', 'review.submitted-days', 'many')
+        self.assertIn(submitted_id, repo.change('list'))
 
 
 if __name__ == '__main__':

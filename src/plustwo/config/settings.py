@@ -11,6 +11,10 @@ from plustwo.git.repository import Repository, run_git
 # The base branch without the setting review.base
 _DEFAULT_BASE = 'main'
 
+# How many days the dashboard lists submitted changes without the setting
+# review.submitted-days, like Gerrit's Recently closed
+_DEFAULT_SUBMITTED_DAYS = 28
+
 # Settings that lived in git config before, read from there as a fallback:
 # each setting's key, mapped to its old key
 _LEGACY_SETTINGS = {'review.base': 'change.base'}
@@ -362,3 +366,17 @@ def base_branch(repository: Repository) -> str:
         The setting review.base, else main.
     """
     return setting(repository, 'review.base', _DEFAULT_BASE) or _DEFAULT_BASE
+
+
+def submitted_days(repository: Repository) -> int:
+    """Finds how long the dashboard lists submitted changes.
+
+    Args:
+        repository: the repository.
+
+    Returns:
+        The setting review.submitted-days, else 28. A value that is no
+        whole number counts as unset.
+    """
+    value = setting(repository, 'review.submitted-days', '') or ''
+    return int(value) if value.strip().isdigit() else _DEFAULT_SUBMITTED_DAYS

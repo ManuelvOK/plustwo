@@ -33,7 +33,7 @@ from plustwo.model.place import COMMIT_MSG, NEW_SIDE, place_label, split_place
 from plustwo.model.roles import REVIEWER
 from plustwo.model.vote import CODE_REVIEW
 from plustwo.review.renames import own_sources
-from plustwo.review.changes import changes_in_stack, find_change
+from plustwo.review.changes import changes_in_stack, find_change, recently_submitted
 from plustwo.review.compare import (
     compare_label, compared_files, compared_renames, diff_endpoints, old_path_of)
 from plustwo.review.file_diff import file_diff_rows
@@ -189,13 +189,21 @@ class Server:
         """
         changes = [change for repository in self.repositories
                    for change in changes_in_stack(repository)]
+        # After all changes in review, so their numbers stay, see
+        # all_changes()
+        changes += [change for repository in self.repositories
+                    for change in recently_submitted(repository, {
+                        change.change_id for change in changes
+                        if change.repository == repository})]
         names: dict[Repository, str] = {
             repository: name for name, repository in registered_repositories().items()}
         index: dict[Repository, int] = {
             repository: number for number, repository in enumerate(self.repositories)}
         folded = folded_sections()
         behind = {(change.repository, change.topic) for change in changes
-                  if change.rebase_is_requested or needs_rebase(change.repository, change.topic)}
+                  if not change.is_submitted and (
+                      change.rebase_is_requested
+                      or needs_rebase(change.repository, change.topic))}
         sections = []
         for section, entries in review_dashboard.dashboard(changes):
             sections.append({
@@ -203,7 +211,8 @@ class Server:
                 'folded': section in folded,
                 'changes': [] if section in folded else [
                     {**change_summary(change),
-                     'number': number, 'repo': index.get(change.repository, 0),
+                     'number': None if change.is_submitted else number,
+                     'repo': index.get(change.repository, 0),
                      'repo_name': names.get(change.repository, change.repository_name),
                      'needs_rebase': (change.repository, change.topic) in behind,
                      'your_turn': 'your-turn' in change.sections(current_user())}

@@ -170,7 +170,7 @@ async function renderList() {
         el('td', {}, `PS${change.patch_set}`),
         el('td', {}, voteChip('CR', change.code_review)),
         el('td', {}, voteChip('V', change.verified)),
-        el('td', {}, change.wip ? el('span', {class: 'chip'}, 'WIP')
+        el('td', {}, change.submitted ? null : change.wip ? el('span', {class: 'chip'}, 'WIP')
                      : change.your_turn ? el('span', {class: 'chip warn'}, 'your turn') : turnChip(change.turn)),
         el('td', {class: 'dim'}, change.comments));
     });

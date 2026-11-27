@@ -10,7 +10,7 @@ from plustwo.review.rebase import rebase_stack
 from plustwo.review.reply import quick_approve
 from plustwo.review.stacks import needs_rebase
 from plustwo.review.submit import changes_submitted_with, submit
-from plustwo.review.votes import require_verified, set_vote, vote_values
+from plustwo.review.votes import refuse_if_submitted, require_verified, set_vote, vote_values
 from plustwo.tui.choice import Choice
 from plustwo.tui.colours import VOTE_COLOURS
 from plustwo.tui.messages import ERROR, OK
@@ -28,6 +28,7 @@ def approve(interface: 'Interface', change: Change) -> None:
         interface: the interface.
         change: the change.
     """
+    refuse_if_submitted(change)
     key = interface.dialogs.ask_key(f'Code-Review+2 on PS{change.latest_patch_set()} of '
                                     f'{change.short_id()} {change.subject}? '
                                     f'({interface.keymap.label("approve")} again or y)')
@@ -51,6 +52,9 @@ def rebase_with_confirmation(interface: 'Interface', change: Change) -> None:
         interface: the interface.
         change: a change of the stack.
     """
+    if change.is_submitted:
+        interface.say(f'{change.short_id()} is submitted, it left its stack.')
+        return
     if not needs_rebase(change.repository, change.topic):
         interface.say(f'{change.topic} is on {change.base} already.')
         return
@@ -87,6 +91,7 @@ def vote_action(interface: 'Interface', change: Change, action: str) -> None:
         action: vote votes Code-Review, verified switches whether
             Verified+1 is needed.
     """
+    refuse_if_submitted(change)
     if 'vote' == action:
         if not change.patch_sets:
             interface.say(f'{change.short_id()} has no patch set yet, nothing to vote on.', ERROR)

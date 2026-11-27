@@ -101,8 +101,11 @@ class Change:
             user: the user the dashboard is for, see current_user().
 
         Returns:
-            The sections' names, see SECTION_TITLES.
+            The sections' names, see SECTION_TITLES. A submitted change is
+            only in Recently submitted.
         """
+        if self.is_submitted:
+            return ['submitted']
         is_users_change = user == self.uploader()
         turn = self.turn()
         sections = []

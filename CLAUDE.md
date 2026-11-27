@@ -40,9 +40,11 @@ every command and docs/architecture.md for the layers of the code.
   Gerrit later. Check how Gerrit does something before inventing a variant.
 - The state of a change comes from git, not from a flag: New (no patch set),
   In-Review (has one, in an open stack), Submitted (in no open stack, and a
-  commit with its `Change-Id:` trailer is on a base branch, then gone from
-  the list). Found by the trailer, not by ancestry, so a rebase of the base
-  branch after the submit keeps it Submitted.
+  commit with its `Change-Id:` trailer is on a base branch, then in the
+  dashboard's Recently submitted for `review.submitted-days`, default 28).
+  Found by the trailer, not by ancestry, so a rebase of the base branch
+  after the submit keeps it Submitted. It still takes comments and answers
+  (from a later Gerrit review), but no votes and no submit.
 - Every write of a review note holds `.git/git-change.lock`, because the
   interface and the author write at the same time.
 - The commit-msg hook calls `plustwo` through PATH, else `git-change`, so
