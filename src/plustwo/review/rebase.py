@@ -29,6 +29,9 @@ def replay(repository: Repository, commits: list[str], parent: str
 
     Returns:
         ((old, new) per commit, None), or ([], the commit that conflicts).
+
+    Raises:
+        ChangeError: git can't write a commit, as without a committer.
     """
     replayed = []
     for commit in commits:
@@ -40,11 +43,13 @@ def replay(repository: Repository, commits: list[str], parent: str
         (name, email, date), message = commit_author_and_message(repository, commit)
         environment = dict(os.environ, GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email,
                            GIT_AUTHOR_DATE=date)
-        parent = subprocess.run(
+        written = subprocess.run(
             [*repository.git_command(), 'commit-tree',
              merge.stdout.split('\n')[0], '-p', parent, '-F', '-'],
-            input=message, capture_output=True, text=True, env=environment,
-            check=True).stdout.strip()
+            input=message, capture_output=True, text=True, env=environment)
+        if 0 != written.returncode:
+            raise ChangeError(written.stderr.strip() or 'git commit-tree failed')
+        parent = written.stdout.strip()
         replayed.append((commit, parent))
     return replayed, None
 

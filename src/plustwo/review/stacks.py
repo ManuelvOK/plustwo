@@ -45,15 +45,18 @@ class Replacement:
     merges: list[str] = field(default_factory=list)
     stack_commits: dict[str, str] = field(default_factory=dict)
 
-    def label(self) -> str:
+    def label(self, is_short: bool = False) -> str:
         """Says what the stack replaces, for display.
 
+        Args:
+            is_short: whether to leave out the word changes.
+
         Returns:
-            Like "replaces 3 changes on main".
+            Like "replaces 3 changes on main", short "replaces 3 on main".
         """
         n_replaced = len(self.replaced)
-        return (f'replaces {n_replaced} change{"" if 1 == n_replaced else "s"} '
-                f'on {self.base}')
+        noun = '' if is_short else f' change{"" if 1 == n_replaced else "s"}'
+        return f'replaces {n_replaced}{noun} on {self.base}'
 
 
 def topics(repository: Repository) -> list[str]:

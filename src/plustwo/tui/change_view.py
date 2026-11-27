@@ -115,7 +115,7 @@ class ChangeView:
         # 'conflicts'
         self._behind: str | None = None
         # What the stack replaces on its base, see replacement(), '' for nothing
-        self._replaces = ''
+        self._replaces = self._replaces_short = ''
         self._cache: tuple[Change | None, dict[Any, Any]] = (None, {})
         self._actions = self._action_table()
 
@@ -304,6 +304,7 @@ class ChangeView:
             else 'base moved' if needs_rebase(self._repository, change.topic) else None)
         rewrite = None if change.is_submitted else replacement(self._repository, change.topic)
         self._replaces = rewrite.label() if rewrite is not None else ''
+        self._replaces_short = rewrite.label(is_short=True) if rewrite is not None else ''
         self._diff.forget()
 
     def _switch_to(self, change_id: str) -> None:
@@ -495,7 +496,7 @@ class ChangeView:
         self._draw_header(area.width)
         if FILES in self._layout:
             self._stack_pane.draw(self._layout[STACK], STACK == self._focus, self._change_id,
-                                  self._replaces or f'on {change.base}')
+                                  self._replaces_short or f'on {change.base}')
             self._message_pane.draw(self._layout[MESSAGE], MESSAGE == self._focus)
             self._files_pane.draw(self._layout[FILES], FILES == self._focus, change,
                                   self._compare, self._groups())
