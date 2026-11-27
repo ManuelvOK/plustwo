@@ -84,12 +84,13 @@ def _is_kept(vote: Vote, patch_set_type_name: str) -> bool:
         or LABEL_RANGES[CODE_REVIEW][0] == vote.value
 
 
-def add_patch_set(change: Change) -> tuple[int, str | None]:
+def add_patch_set(change: Change, uploader: str | None = None) -> tuple[int, str | None]:
     """Saves a change's current commit as its next patch set and copies the
     votes it keeps.
 
     Args:
         change: the change, changed in place.
+        uploader: who uploaded it, None for current_user().
 
     Returns:
         (number, type), see patch_set_type(). The type is None for the
@@ -108,5 +109,5 @@ def add_patch_set(change: Change) -> tuple[int, str | None]:
                          if _is_kept(vote, patch_set_type_name)]
     change.patch_sets[number] = change.commit
     change.uploads[number] = int(time.time())
-    change.uploaders[number] = current_user()
+    change.uploaders[number] = current_user() if uploader is None else uploader
     return number, patch_set_type_name

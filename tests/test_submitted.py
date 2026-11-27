@@ -115,6 +115,29 @@ class SubmittedTest(unittest.TestCase):
         self.assertIn('Because.', show)
         self.assertIn('(Submitted)', show)
 
+    def test_found_patch_set_keeps_owner(self):
+        # The lookup by another user records the base commit's committer as
+        # the uploader, the owner stays who uploaded the first patch set.
+        repo = self.repo
+        ENVIRONMENT['PLUSTWO_USER'] = 'agent'
+        try:
+            change_id = self.submitted_stack()
+            self.rebase_base()
+            ENVIRONMENT['PLUSTWO_USER'] = 'reviewer'
+            repo.change('show', change_id[:8])
+        finally:
+            del ENVIRONMENT['PLUSTWO_USER']
+        environment = dict(os.environ)
+        os.environ.update(ENVIRONMENT)
+        try:
+            change = find_change(GitRepository(self.directory), change_id[:8])
+        finally:
+            os.environ.clear()
+            os.environ.update(environment)
+        self.assertEqual({1: 'agent', 2: 'Author'}, change.uploaders)
+        self.assertEqual('agent', change.owner())
+        self.assertEqual('Author', change.uploader())
+
     def test_found_patch_set_is_no_upload(self):
         # A patch set the lookup adds after a rebase of the base is not the
         # author's action, so an earlier fyi line stays.

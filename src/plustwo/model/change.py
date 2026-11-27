@@ -102,6 +102,17 @@ class Change:
         """
         return self.uploaders.get(self.latest_patch_set(), '')
 
+    def owner(self) -> str:
+        """Finds whose change it is, like Gerrit's owner: who uploaded the
+        first patch set. A later patch set, as one found on the base branch,
+        doesn't change it.
+
+        Returns:
+            The owner's name, the uploader of the oldest patch set that
+            has one, '' if unknown.
+        """
+        return self.uploaders[min(self.uploaders)] if self.uploaders else ''
+
     def sections(self, user: str) -> list[str]:
         """Finds the dashboard sections the change belongs to.
 
@@ -114,7 +125,7 @@ class Change:
         """
         if self.is_submitted:
             return ['submitted']
-        is_users_change = user == self.uploader()
+        is_users_change = user == self.owner()
         turn = self.turn()
         sections = []
         is_users_turn = (REVIEWER_TURN == turn and not is_users_change) \

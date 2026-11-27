@@ -97,7 +97,10 @@ every command and docs/architecture.md for the layers of the code.
   thread just changes its place. Messages and votes carry a `time`, `uploads` the patch
   sets' upload times: whose turn it is follows from them. `found` lists the
   patch sets made from a commit found on the base (no upload by the author),
-  they don't count as the author's action. `reviewed` and `approved` (private
+  they don't count as the author's action, their uploader is the base
+  commit's committer. `uploaders` names each patch set's uploader, the
+  first one's is the owner (`Change.owner()`, like Gerrit), which decides
+  whose change it is. `reviewed` and `approved` (private
   marks, `approved` also sets `reviewed`) map
   files to a hash of their own diff. `/PATCHSET_LEVEL` threads are
   messages on the whole change. `submit` (time, topic, base) is written

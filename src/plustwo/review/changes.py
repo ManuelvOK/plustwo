@@ -601,7 +601,8 @@ def submitted_from(repository: Repository, change_id: str, commit: str, base: st
         latest = patch_sets[max(patch_sets)]
         note = read_note(repository, latest)
         change = change_from(repository, commit, '', note, change_id, patch_sets=patch_sets)
-        number, _ = add_patch_set(change)
+        # Not uploaded by who looked: whoever committed it there
+        number, _ = add_patch_set(change, repository.git('log', '-1', '--format=%cn', commit))
         change.found_patch_sets.append(number)
         write_note(repository, commit, submitted_note(change, note))
     else:
