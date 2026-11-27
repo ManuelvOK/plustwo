@@ -217,6 +217,24 @@ class ReplaceTest(unittest.TestCase):
         self.assertEqual(repo.git('rev-parse', 'main'),
                          repo.git('rev-parse', 'refs/plustwo/stacks/later~1'))
 
+    def test_topic_on_reopen(self):
+        repo = self.repo
+        repo.git('switch', '--quiet', '-c', 'feature')
+        repo.commit('a.txt', 'a\n', 'Add a')
+        repo.commit('b.txt', 'b\n', 'Add b')
+        repo.change('upload')
+        self.approve_all(2)
+        repo.change('submit', '2')
+        repo.git('switch', '--quiet', 'main')
+        repo.commit('x.txt', 'x\n', 'Add x')
+        self.reopen(('a', 'b'), branch='fix', below='main~3')
+        repo.change('upload')
+        self.assertTrue(repo.stack('feature'))
+        self.assertFalse(repo.stack('fix'))
+        self.approve_all(2)
+        self.assertIn('main rewritten: replaced 2, replayed 1', repo.change('submit', '2'))
+        self.assertEqual(['Add x', 'Add b', 'Add a', 'Base'], self.subjects())
+
 
 if __name__ == '__main__':
     unittest.main()

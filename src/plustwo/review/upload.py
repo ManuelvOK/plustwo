@@ -29,13 +29,15 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
     makes that stack bigger, under its topic, like a longer relation chain
     in Gerrit. The uploader's base branch is recorded as the stack's, like
     the target branch of a Gerrit change. An upload from a branch on
-    another base moves the stack there.
+    another base moves the stack there. A stack that brings back submitted
+    changes reopens them, under the topic they were submitted with.
 
     Args:
         repository: the repository.
         branch: the local branch, None for the checked out one.
-        topic: the stack's topic, None for the branch's name without a
-            leading review/.
+        topic: the stack's topic, None for the topic of the submit record
+            of a submitted change the stack reopens, else the branch's
+            name without a leading review/.
         is_wip: True or False marks every change of the stack work in
             progress or ready, like Gerrit's %wip and %ready. None leaves
             the marks.
@@ -74,7 +76,8 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
                                   'amend it to get one.')
             change_ids.append(change_id)
         in_review = {change.change_id: change.topic for change in changes_in_stack(repository)}
-        topic = topic or topic_of_branch(branch or '')
+        topic = topic or _reopened_topic(repository, change_ids, in_review) \
+            or topic_of_branch(branch or '')
         has_grown = False
         if not repository.git('rev-parse', '--verify', '--quiet', stack_ref(topic), check=False):
             others = {in_review[change_id] for change_id in change_ids if change_id in in_review}
@@ -132,3 +135,29 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
         set_stack_base(repository, topic, base)
         moved = old_base if old_top and old_base and old_base != base else None
         return uploaded, topic, has_grown, moved
+
+
+def _reopened_topic(repository: Repository, change_ids: list[str],
+                    in_review: dict[str, str]) -> str | None:
+    """Finds the topic a stack that reopens submitted changes was submitted
+    with.
+
+    Args:
+        repository: the repository.
+        change_ids: the Change-Ids of the stack, oldest first.
+        in_review: the Change-Ids of the open stacks, mapped to their
+            topics.
+
+    Returns:
+        The topic of the submit record on the latest patch set of the
+        first change in no open stack that has one, None if none has.
+    """
+    for change_id in change_ids:
+        if change_id in in_review:
+            continue
+        patch_sets = patch_sets_of(repository, change_id)
+        if patch_sets:
+            record = read_note(repository, patch_sets[max(patch_sets)]).get('submit') or {}
+            if record.get('topic'):
+                return str(record['topic'])
+    return None

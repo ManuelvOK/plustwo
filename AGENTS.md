@@ -168,7 +168,7 @@ stack: branch from the commit below it on the base branch, cherry-pick it
 and the submitted changes above it that belong to the fix, amend, upload.
 Every base commit between the branch point and the last change you bring
 back has to be in the stack. The upload reopens the changes (new patch
-sets), and `plustwo list` shows the
+sets, the topic they were submitted with), and `plustwo list` shows the
 stack as "replaces N changes on <base>". Don't rebase it onto the base:
 the submit writes it in place and replays the later base commits. If
 that conflicts, `inbox` says `rebase <repo> <topic>: <commit> on <base>

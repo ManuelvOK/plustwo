@@ -71,7 +71,8 @@ every command and docs/architecture.md for the layers of the code.
   reflog message, other stacks that forked from a rewritten commit move
   onto its new counterpart (new patch sets, or a rebase request). A
   conflict changes nothing and puts `rebase_conflict` ("<short>
-  <subject>" of the base commit) next to `rebase_requested`.
+  <subject>" of the base commit) next to `rebase_requested`. upload of
+  such a stack takes the topic of the submit record as its default.
 - `refs/plustwo/bases/<topic>`: the base branch of a stack, a symbolic
   ref to `refs/heads/<base>`, like Gerrit's target branch. upload records
   the uploader's `review.base`, an upload with another base moves the
