@@ -115,6 +115,19 @@ class SubmittedTest(unittest.TestCase):
         self.assertIn('Because.', show)
         self.assertIn('(Submitted)', show)
 
+    def test_found_patch_set_is_no_upload(self):
+        # A patch set the lookup adds after a rebase of the base is not the
+        # author's action, so an earlier fyi line stays.
+        repo = self.repo
+        change_id = self.submitted_stack()
+        time.sleep(1.1)
+        repo.change('comment', change_id[:8], 'b.txt:1', 'Gerrit says: nice', '--resolved')
+        time.sleep(1.1)
+        self.rebase_base()
+        repo.change('show', change_id[:8])
+        self.assertEqual(2, len(self.patch_sets(change_id)))
+        self.assertIn('Gerrit says: nice', repo.change('inbox'))
+
     def test_watch_on_submitted(self):
         # A rebase of the base gives a new patch set, which says nothing,
         # a comment after it is reported.

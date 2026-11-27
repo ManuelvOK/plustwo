@@ -109,6 +109,7 @@ def _change_from(repository: Repository, commit: str, topic: str, note: dict[str
                   approved=note.get('approved', {}),
                   uploaders={int(number): name
                              for number, name in note.get('uploaders', {}).items()},
+                  found_patch_sets=[int(number) for number in note.get('found', [])],
                   submitted_time=(note.get('submit') or {}).get('time', 0),
                   is_wip=note.get('wip', False))
 
@@ -139,6 +140,7 @@ def note_of(change: Change) -> dict[str, Any]:
             'reviewed': change.reviewed,
             'approved': change.approved,
             'uploaders': {str(number): name for number, name in change.uploaders.items()},
+            **({'found': change.found_patch_sets} if change.found_patch_sets else {}),
             'wip': change.is_wip}
 
 
@@ -550,7 +552,8 @@ def submitted_from(repository: Repository, change_id: str, commit: str, base: st
         latest = patch_sets[max(patch_sets)]
         note = read_note(repository, latest)
         change = change_from(repository, commit, '', note, change_id, patch_sets=patch_sets)
-        add_patch_set(change)
+        number, _ = add_patch_set(change)
+        change.found_patch_sets.append(number)
         write_note(repository, commit, submitted_note(change, note))
     else:
         latest = patch_sets[max(patch_sets)]

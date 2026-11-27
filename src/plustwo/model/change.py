@@ -54,6 +54,9 @@ class Change:
             a hash of the file's diff, like reviewed.
         uploaders: each patch set's number, mapped to who uploaded it, see
             current_user().
+        found_patch_sets: the patch sets made when a commit with the
+            change's Change-Id was found on a base branch, not uploaded by
+            the author, see submitted_from() (note key found).
         is_submitted: whether the change is in no open stack and a commit
             with its Change-Id is on a base branch, see submitted_from().
         submitted_time: when the change was submitted, seconds since 1970,
@@ -80,6 +83,7 @@ class Change:
     reviewed: dict[str, str] = field(default_factory=dict)
     approved: dict[str, str] = field(default_factory=dict)
     uploaders: dict[int, str] = field(default_factory=dict)
+    found_patch_sets: list[int] = field(default_factory=list)
     is_submitted: bool = False
     submitted_time: int = 0
     is_wip: bool = False
@@ -154,8 +158,7 @@ class Change:
         reviewer_time = max([message.time for message in sent if REVIEWER == message.author]
                             + [vote.time for vote in self.votes
                                if REVIEWER == vote.by and not vote.copied_from], default=0)
-        author_time = max([message.time for message in sent if AUTHOR == message.author]
-                          + list(self.uploads.values()), default=0)
+        author_time = self.last_author_action()
         if reviewer_time > author_time:
             return AUTHOR_TURN
         # Old notes have no times: unanswered threads still ask the author.
@@ -201,14 +204,16 @@ class Change:
         return 'In-Review' if self.patch_sets else 'New'
 
     def last_author_action(self) -> int:
-        """Finds when the author last uploaded or answered.
+        """Finds when the author last uploaded or answered. A patch set
+        found on a base branch is no upload, see found_patch_sets.
 
         Returns:
             The time in seconds since 1970, 0 if never.
         """
         return max([message.time for comment in self.comments for message in comment.messages
                     if message.sent and AUTHOR == message.author]
-                   + list(self.uploads.values()), default=0)
+                   + [moment for number, moment in self.uploads.items()
+                      if number not in self.found_patch_sets], default=0)
 
     def news(self) -> list[Comment]:
         """Finds the threads the author has nothing to answer in, but should
