@@ -8,8 +8,7 @@ from plustwo.config.view_state import SECTION_TITLES, folded_sections
 from plustwo.git.errors import ChangeError
 from plustwo.model.vote import CODE_REVIEW, VERIFIED
 from plustwo.paths import GUIDE
-from plustwo.review.changes import (
-    all_changes, find_change_anywhere, submitted_change_anywhere)
+from plustwo.review.changes import all_changes, find_change_anywhere
 from plustwo.review.dashboard import dashboard
 from plustwo.review.labels import comment_counts, message_text, vote_label
 
@@ -50,12 +49,7 @@ def print_comments(arguments: argparse.Namespace) -> None:
     Raises:
         ChangeError: no change fits.
     """
-    try:
-        change = find_change_anywhere(arguments.change)
-    except ChangeError:
-        if arguments.change.isdigit():
-            raise
-        change = submitted_change_anywhere(arguments.change)
+    change = find_change_anywhere(arguments.change)
     if arguments.ported:
         print('\n'.join(ported_threads(change)) or 'No thread moved.')
         return

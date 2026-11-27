@@ -4,7 +4,7 @@
 from plustwo.model.vote import CODE_REVIEW
 from plustwo.review.changes import find_change
 from plustwo.review.threads import send_drafts
-from plustwo.review.votes import set_vote
+from plustwo.review.votes import refuse_if_submitted, set_vote
 from plustwo.git.repository import Repository
 
 
@@ -22,6 +22,9 @@ def reply(repository: Repository, change_id: str, message: str = '',
 
     Returns:
         (number of drafts sent, patch set voted on or None).
+
+    Raises:
+        ChangeError: a vote on a submitted change, before anything is sent.
     """
     voted = None
     if vote is not None and vote != find_change(repository, change_id).own_vote():
@@ -40,6 +43,10 @@ def quick_approve(repository: Repository, change_id: str, do_send: bool = False)
 
     Returns:
         (patch set voted on, number of drafts sent).
+
+    Raises:
+        ChangeError: the change is submitted, before anything is sent.
     """
+    refuse_if_submitted(find_change(repository, change_id))
     n_sent = send_drafts(repository, change_id) if do_send else 0
     return set_vote(repository, change_id, CODE_REVIEW, 2), n_sent

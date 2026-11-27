@@ -248,7 +248,7 @@ class Server:
                                           commit_message_parts(repository, change.commit))),
                 'patch_sets': sorted(change.patch_sets),
                 'verified_required': change.needs_verified,
-                'problems': change.submit_problems(),
+                'problems': [] if change.is_submitted else change.submit_problems(),
                 'files': files,
                 'comments': [{**comment_json(comment, message_patch_sets(
                     change, comment, int(query['b']) if query.get('b', '').isdigit() else None)),

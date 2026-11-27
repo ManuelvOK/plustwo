@@ -146,7 +146,7 @@ def change_summary(change: Change) -> dict[str, Any]:
             'code_review': vote_label(change, CODE_REVIEW),
             'verified': vote_label(change, VERIFIED),
             'comments': comment_counts(change), 'wip': change.is_wip,
-            'repo_name': change.repository_name}
+            'repo_name': change.repository_name, 'submitted': change.is_submitted}
 
 
 def half_json(half: Half, colours: list[Segment] | None) -> dict[str, Any]:

@@ -22,10 +22,17 @@ def changes_submitted_with(change: Change) -> list[Change]:
 
     Returns:
         The change and all changes below it in its stack, oldest first.
+
+    Raises:
+        ChangeError: the change is in no open stack, as a submitted one.
     """
     stack = [other for other in changes_in_stack(change.repository)
              if other.topic == change.topic]
-    return stack[:[other.change_id for other in stack].index(change.change_id) + 1]
+    ids = [other.change_id for other in stack]
+    if change.change_id not in ids:
+        raise ChangeError(f'{change.short_id()} is not in review'
+                          + (', it is submitted' if change.is_submitted else ''))
+    return stack[:ids.index(change.change_id) + 1]
 
 
 def submittable_in(stack: list[Change]) -> set[str]:

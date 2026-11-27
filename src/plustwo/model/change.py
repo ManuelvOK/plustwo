@@ -56,6 +56,9 @@ class Change:
             current_user().
         is_submitted: whether the change is in no open stack and a commit
             with its Change-Id is on a base branch, see submitted_from().
+        submitted_time: when the change was submitted, seconds since 1970,
+            from the submit record of its note (note key submit). 0 if
+            never or by a version without the record.
         is_wip: whether the change is work in progress, like Gerrit's WIP:
             shown, but not to be reviewed (note key wip).
         repository_name: the repository's registered name, for showing
@@ -78,6 +81,7 @@ class Change:
     approved: dict[str, str] = field(default_factory=dict)
     uploaders: dict[int, str] = field(default_factory=dict)
     is_submitted: bool = False
+    submitted_time: int = 0
     is_wip: bool = False
     repository_name: str = ''
     base: str = ''

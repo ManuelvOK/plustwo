@@ -309,7 +309,7 @@ function changeHeader(change) {
       el('span', {class: 'dim'}, `${change.short_id} · ${change.topic} → ${change.base} · PS${change.patch_set}`),
       voteChip('Code-Review', change.code_review),
       voteChip('Verified', change.verified),
-      turnChip(change.turn)),
+      change.submitted ? null : turnChip(change.turn)),
     change.problems.length
       ? el('p', {class: 'dim'}, 'Not ready to submit: ', change.problems.join('; ')) : null);
 }
@@ -344,9 +344,10 @@ function toolbar(change) {
     el('button', {onclick: toggleSidebar, title: 'Hide or show the file list'},
        sidebarShown() ? 'Hide files' : 'Show files'),
     el('button', {class: 'primary', onclick: openReply}, 'Reply'),
-    el('button', {onclick: quickApprove, title: 'Code-Review+2',
-                  class: state.confirmApprove ? 'primary' : null},
-       state.confirmApprove ? 'Confirm +2' : '+2'),
+    // A submitted change takes comments, but no votes
+    change.submitted ? null : el('button', {onclick: quickApprove, title: 'Code-Review+2',
+                                            class: state.confirmApprove ? 'primary' : null},
+                                 state.confirmApprove ? 'Confirm +2' : '+2'),
     el('span', {class: 'dim'}, 'compare'),
     select(state.a, versions, (event) => { state.a = event.target.value; render(); },
            versions.map((version) => version === 'base' ? 'Base' : psLabel(Number(version)))),
@@ -682,6 +683,7 @@ function openReply() {
     ...[['', 'no change'], ['-2', '-2'], ['-1', '-1'], ['0', '0'], ['1', '+1'], ['2', '+2']].map(
       ([value, label]) => el('label', {}, el('input', {type: 'radio', name: 'vote', value,
                                                        checked: value === ''}), ` ${label} `)));
+  votes.hidden = state.change.submitted;
   dialog.returnValue = '';
   dialog.showModal();
 }
@@ -689,7 +691,8 @@ function openReply() {
 document.getElementById('reply-dialog').addEventListener('close', async (event) => {
   const dialog = event.target;
   if (dialog.returnValue !== 'send') return;
-  const vote = dialog.querySelector('input[name=vote]:checked')?.value;
+  const vote = state.change.submitted ? null
+    : dialog.querySelector('input[name=vote]:checked')?.value;
   const result = await act('send', {message: document.getElementById('reply-text').value.trim(),
                                     vote: vote ? Number(vote) : null});
   say(`${result.sent} draft(s) sent.`);
@@ -698,6 +701,10 @@ document.getElementById('reply-dialog').addEventListener('close', async (event) 
 // +2 asks first, like the terminal interface: a second click on "Confirm
 // +2", the approve key again or y gives it, anything else cancels.
 function quickApprove() {
+  if (state.change?.submitted) {
+    say(`${state.change.short_id} is submitted, it takes no votes.`);
+    return;
+  }
   if (!state.confirmApprove) {
     state.confirmApprove = true;
     render();

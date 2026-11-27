@@ -23,6 +23,20 @@ def vote_values(label: str = CODE_REVIEW) -> tuple[int, ...]:
     return tuple(range(lowest, highest + 1))
 
 
+def refuse_if_submitted(change: Change) -> None:
+    """Refuses votes on a submitted change, like Gerrit on a merged one.
+    Comments are still welcome.
+
+    Args:
+        change: the change.
+
+    Raises:
+        ChangeError: the change is submitted.
+    """
+    if change.is_submitted:
+        raise ChangeError(f'{change.short_id()} is submitted, it takes no votes')
+
+
 def set_vote(repository: Repository, change_id: str, label: str, value: int, by: str | None = None,
              patch_set: int | None = None, message: str = '') -> int:
     """Votes on a patch set. The vote replaces the voter's earlier votes of
@@ -41,8 +55,8 @@ def set_vote(repository: Repository, change_id: str, label: str, value: int, by:
         The patch set's number.
 
     Raises:
-        ChangeError: the label is unknown, the value out of its range, or
-            the patch set doesn't exist.
+        ChangeError: the label is unknown, the value out of its range, the
+            patch set doesn't exist, or the change is submitted.
     """
     label = label_name(label)
     voter = by or DEFAULT_VOTERS[label]
@@ -60,8 +74,10 @@ def set_vote(repository: Repository, change_id: str, label: str, value: int, by:
             The patch set's number.
 
         Raises:
-            ChangeError: the patch set doesn't exist.
+            ChangeError: the patch set doesn't exist, or the change is
+                submitted.
         """
+        refuse_if_submitted(change)
         number = patch_set or change.latest_patch_set()
         if not number:
             raise ChangeError(f'{change.short_id()} has no patch set yet, upload it first')
@@ -95,6 +111,7 @@ def require_verified(repository: Repository, change_id: str, does_need_verified:
         Args:
             change: the change, read fresh.
         """
+        refuse_if_submitted(change)
         change.needs_verified = does_need_verified
 
     update_change(repository, change_id, edit)

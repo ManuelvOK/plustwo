@@ -7,7 +7,7 @@ from plustwo.model.change import Change
 from plustwo.model.comment import Comment
 from plustwo.model.place import PATCHSET_LEVEL, split_place
 from plustwo.model.vote import LABEL_RANGES
-from plustwo.review.changes import changes_in_stack
+from plustwo.review.changes import changes_in_stack, closed_changes
 from plustwo.review.labels import message_text
 from plustwo.review.porting import (
     EDITED, FILE_GONE, MOVED, REMOVED, SAME, UNCERTAIN, PortedPlace, port_thread, ported_version,
@@ -38,7 +38,8 @@ def inbox_lines(repositories: list[Repository], topic: str | None = None) -> lis
     lines = []
     for repository in repositories:
         name = repository_name(repository)
-        for change in changes_in_stack(repository):
+        changes = changes_in_stack(repository)
+        for change in changes:
             if topic and topic != change.topic:
                 continue
             if change.rebase_is_requested:
@@ -48,8 +49,37 @@ def inbox_lines(repositories: list[Repository], topic: str | None = None) -> lis
             for comment in change.comments:
                 if comment.wants_answer():
                     lines += _thread_lines(name, change, comment)
-            lines += _news_lines(name, change)
+            lines += _news_lines(name, change, change.news())
+        for change in closed_changes(repository, {change.change_id for change in changes}):
+            if change.submitted_time and (not topic or topic == change.topic):
+                lines += _submitted_lines(name, change)
     return lines
+
+
+def _submitted_lines(name: str, change: Change) -> list[str]:
+    """Lists what the reviewer wrote on a submitted change after its
+    submit, as after a review in Gerrit. Threads left unresolved by a
+    forced submit don't count.
+
+    Args:
+        name: the repository's name.
+        change: the submitted change.
+
+    Returns:
+        The threads to answer, then the fyi lines.
+    """
+    lines = []
+    news = []
+    news_numbers = {comment.number for comment in change.news()}
+    for comment in change.comments:
+        last_sent = comment.last_sent()
+        if last_sent is None or last_sent.time < change.submitted_time:
+            continue
+        if comment.wants_answer():
+            lines += _thread_lines(name, change, comment)
+        elif comment.number in news_numbers:
+            news.append(comment)
+    return lines + _news_lines(name, change, news)
 
 
 def _vote_lines(name: str, change: Change) -> list[str]:
@@ -96,19 +126,20 @@ def _thread_lines(name: str, change: Change, comment: Comment) -> list[str]:
     return [head] + ([f'    {message_text(last_sent)}'] if last_sent else [])
 
 
-def _news_lines(name: str, change: Change) -> list[str]:
+def _news_lines(name: str, change: Change, news: list[Comment]) -> list[str]:
     """Writes the fyi lines of a change's news(): replies on resolved
     threads, to read, not to answer.
 
     Args:
         name: the repository's name.
         change: the change.
+        news: the threads, see news().
 
     Returns:
         A head per thread, then the reply, indented.
     """
     lines = []
-    for comment in change.news():
+    for comment in news:
         last_sent = comment.last_sent()
         lines.append(f'fyi {name} {change.short_id()} #{comment.number} (resolved) '
                      + comment.place_label())

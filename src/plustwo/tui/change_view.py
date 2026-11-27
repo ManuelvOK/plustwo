@@ -19,7 +19,7 @@ from plustwo.model.place import COMMIT_MSG, PATCHSET_LEVEL, split_place
 from plustwo.model.version import BASE, LATEST
 from plustwo.model.vote import CODE_REVIEW, VERIFIED
 from plustwo.review.renames import own_sources
-from plustwo.review.changes import changes_in_stack
+from plustwo.review.changes import changes_in_stack, find_change
 from plustwo.review.compare import (
     can_compare, compare_label, compared_renames, diff_command, versions_to_compare)
 from plustwo.review.history import follow_latest, right_side
@@ -239,13 +239,16 @@ class ChangeView:
         return self._interface.theme(self._repository)
 
     def reload(self) -> None:
-        """Reads the change again. Goes back if it is gone."""
-        for change in changes_in_stack(self._repository):
-            if change.change_id == self._change_id:
-                self._load(change)
-                return
-        self._interface.back()
-        self._interface.say('The change is not in review any more.')
+        """Reads the change again, also a submitted one. Goes back if it is
+        gone.
+        """
+        try:
+            change = find_change(self._repository, self._change_id)
+        except ChangeError:
+            self._interface.back()
+            self._interface.say('The change is not in review any more.')
+            return
+        self._load(change)
 
     def _load(self, change: Change) -> None:
         """Shows the change as read again, see reload().
@@ -283,8 +286,9 @@ class ChangeView:
             # The commit message stays first, the first real file is shown.
             files.index = 1 if len(files.files) > 1 else 0
         stack = self._stack_pane
-        stack.changes = [other for other in changes_in_stack(self._repository)
-                         if other.topic == change.topic]
+        # A submitted change left its stack, it is shown alone.
+        stack.changes = [change] if change.is_submitted else [
+            other for other in changes_in_stack(self._repository) if other.topic == change.topic]
         if STACK != self._focus:
             stack.index = stack.row_of(self._change_id)
         stack.marks = stack_marks(stack.changes)
@@ -294,7 +298,8 @@ class ChangeView:
         stack.yours = {other.change_id for other in stack.changes
                        if 'your-turn' in other.sections(user)}
         self._behind = (
-            'conflicts' if any(other.rebase_is_requested for other in stack.changes)
+            None if change.is_submitted
+            else 'conflicts' if any(other.rebase_is_requested for other in stack.changes)
             else 'base moved' if needs_rebase(self._repository, change.topic) else None)
         self._diff.forget()
 
@@ -428,9 +433,10 @@ class ChangeView:
                 (self._compare[0], right_side(change, self._compare[1])) != (
                     str(sent), LATEST):
             entries.append((('compare-last-send',), 'since last send'))
-        if not change.submit_problems():
+        # A submitted change takes comments, but no votes and no submit.
+        if not change.is_submitted and not change.submit_problems():
             entries.append((('submit',), 'submit'))
-        elif not change.is_approved(CODE_REVIEW):
+        elif not change.is_submitted and not change.is_approved(CODE_REVIEW):
             entries.append((('approve',), '+2'))
         if self._behind:
             entries.append((('rebase',), 'rebase'))

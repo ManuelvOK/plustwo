@@ -155,6 +155,14 @@ decision you are unsure about:
     plustwo comment <CHANGE> <path>:<line> "..." --author
     plustwo comment <CHANGE> <path> "..." --author --resolved
 
+## Submitted changes
+
+A submitted change is not final: the reviewer may push it to a real
+Gerrit and bring comments from there into its threads. `watch` reports
+them (`review ...`), `inbox` lists the threads written after the submit,
+and you answer like on any change, with the same Change-Id prefix. Don't
+rewrite the base branch for a fix unless the reviewer asks for it there.
+
 ## Votes
 
 - If the repository has `checks.command` set (`plustwo config

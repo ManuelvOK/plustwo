@@ -87,7 +87,7 @@ def thread_action(interface: 'Interface', change: Change, comment: Comment | Non
         # change and the vote go in one step.
         drafts = change.n_drafts()
         choice: tuple[str, Choice] | None = None
-        if change.patch_sets:
+        if change.patch_sets and not change.is_submitted:
             choice = (f'Code-Review on PS{change.latest_patch_set()}',
                       Choice(vote_values(), change.own_vote()))
         message = interface.text_input.write_text(

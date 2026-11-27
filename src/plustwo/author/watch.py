@@ -14,8 +14,8 @@ from plustwo.config.settings import base_branch
 from plustwo.config.state import set_state, state_values
 from plustwo.config.user import current_user
 from plustwo.git.errors import ChangeError
-from plustwo.git.notes import read_note, read_notes
-from plustwo.git.refs import ABANDONED_PREFIX, PATCH_SET_PREFIX, is_ancestor, refs_with_prefix
+from plustwo.git.notes import read_note
+from plustwo.git.refs import ABANDONED_PREFIX, is_ancestor
 from plustwo.git.repository import Repository
 from plustwo.model.acknowledgement import says_nothing
 from plustwo.model.change import Change
@@ -23,7 +23,7 @@ from plustwo.model.comment import Comment
 from plustwo.model.message import Message
 from plustwo.model.place import PATCHSET_LEVEL
 from plustwo.model.roles import AUTHOR, REVIEWER
-from plustwo.review.changes import change_from, changes_in_stack
+from plustwo.review.changes import change_from, changes_in_stack, closed_changes
 from plustwo.review.labels import message_text
 from plustwo.review.stacks import stack_bases, stack_version
 
@@ -307,24 +307,35 @@ def submitted_since(repository: Repository, since: int, topic: str | None = None
     Returns:
         The submitted changes, marked submitted.
     """
-    if changes is None:
-        changes = changes_in_stack(repository)
-    in_review = {change.change_id for change in changes}
-    latest: dict[str, tuple[int, str]] = {}
-    for ref, commit in refs_with_prefix(repository, PATCH_SET_PREFIX).items():
-        change_id, number = ref[len(PATCH_SET_PREFIX):].rsplit('/', 1)
-        if change_id not in in_review and int(number) > latest.get(change_id, (0, ''))[0]:
-            latest[change_id] = (int(number), commit)
-    notes = read_notes(repository, [commit for _, commit in latest.values()])
     submitted = []
-    for change_id, (_, commit) in latest.items():
-        record = notes.get(commit, {}).get('submit') or {}
-        if record.get('time', 0) >= since and (not topic or topic == record.get('topic')):
-            change = change_from(repository, commit, record.get('topic', ''), notes[commit],
-                                 change_id)
+    for change in _closed(repository, topic, changes):
+        if change.submitted_time and change.submitted_time >= since:
             change.is_submitted = True
             submitted.append(change)
     return submitted
+
+
+def _closed(repository: Repository, topic: str | None = None,
+            changes: list[Change] | None = None) -> list[Change]:
+    """Reads the changes that left the stacks, see closed_changes(). New
+    messages on submitted ones are told like on any change, the ones they
+    had are known. So a patch set a submitted change gets when its base
+    branch was rebased says nothing.
+
+    Args:
+        repository: the repository.
+        topic: the one stack to look at, None for all. A closed change's
+            topic is the one of its submit record.
+        changes: the stacks' changes if read already, None to read them.
+
+    Returns:
+        The changes.
+    """
+    if changes is None:
+        changes = changes_in_stack(repository)
+    return [change for change in closed_changes(repository,
+                                                {change.change_id for change in changes})
+            if not topic or topic == change.topic]
 
 
 # ── watching ──────────────────────────────────────────────────────────────────
@@ -355,8 +366,9 @@ class _RepositoryWatch:
         self.repository = repository
         self.topic = topic
         self.version = version
-        self.known = events_of(repository, topic, current)
-        self.by_id = _changes_by_id(current)
+        closed = _closed(repository, topic, current)
+        self.known = events_of(repository, topic, current, closed)
+        self.by_id = _changes_by_id(current + closed)
         self.stacks = _stacks_of(repository, topic)
         self.bases = stack_bases(repository)
 
@@ -376,10 +388,11 @@ class _RepositoryWatch:
             Whether anything was said.
         """
         submitted = submitted_since(self.repository, since, self.topic, current)
-        by_id = _changes_by_id(current + submitted)
+        closed = _closed(self.repository, self.topic, current)
+        by_id = _changes_by_id(current + submitted + closed)
         name = repository_name(self.repository)
         missed = set()
-        for event in events_of(self.repository, self.topic, current, submitted):
+        for event in events_of(self.repository, self.topic, current, submitted + closed):
             moment = _event_time(event, by_id) or 0
             if 'rebase' == event[0] or moment > since or (
                     moment == since and _event_key(name, event) not in (known or set())):
@@ -413,10 +426,11 @@ class _RepositoryWatch:
         # The submitted changes' last messages and votes, as a reply sent
         # together with the submit, are in their commits' notes.
         submitted = self._submitted_changes(current, stacks_before, bases_before)
-        events = events_of(self.repository, self.topic, current, submitted)
+        closed = _closed(self.repository, self.topic, current)
+        events = events_of(self.repository, self.topic, current, submitted + closed)
         new = events - self.known
         self.known = events
-        self.by_id = _changes_by_id(current + submitted)
+        self.by_id = _changes_by_id(current + submitted + closed)
         _report_events(name, new, self.by_id, lines.append)
         return checked, lines
 

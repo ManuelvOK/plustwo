@@ -109,6 +109,7 @@ def _change_from(repository: Repository, commit: str, topic: str, note: dict[str
                   approved=note.get('approved', {}),
                   uploaders={int(number): name
                              for number, name in note.get('uploaders', {}).items()},
+                  submitted_time=(note.get('submit') or {}).get('time', 0),
                   is_wip=note.get('wip', False))
 
 
@@ -180,6 +181,39 @@ def changes_in_stack(repository: Repository) -> list[Change]:
     return changes
 
 
+def closed_changes(repository: Repository, in_review: set[str]) -> list[Change]:
+    """Reads the changes with patch sets that are in no open stack, the
+    submitted and the abandoned ones, from the notes of their latest patch
+    sets. Cheap, with a few git calls for all, since it doesn't look at the
+    base branches. So they are not marked submitted, their submitted_time
+    tells the ones submitted with a record, see submit().
+
+    Args:
+        repository: the repository.
+        in_review: the Change-Ids of the changes in the open stacks.
+
+    Returns:
+        The changes, without subjects. Their topic is the one of the submit
+        record.
+    """
+    all_patch_sets: dict[str, dict[int, str]] = {}
+    for ref, commit in refs_with_prefix(repository, PATCH_SET_PREFIX).items():
+        change_id, number = ref[len(PATCH_SET_PREFIX):].rsplit('/', 1)
+        if change_id not in in_review:
+            all_patch_sets.setdefault(change_id, {})[int(number)] = commit
+    latest = {change_id: patch_sets[max(patch_sets)]
+              for change_id, patch_sets in all_patch_sets.items()}
+    notes = read_notes(repository, list(latest.values()))
+    changes = []
+    for change_id, commit in sorted(latest.items()):
+        note = notes.get(commit, {})
+        change = change_from(repository, commit, (note.get('submit') or {}).get('topic', ''),
+                             note, change_id, '', all_patch_sets[change_id])
+        change.repository_name = repository.path.name
+        changes.append(change)
+    return changes
+
+
 def all_changes(list_name: str | None = None) -> list[Change]:
     """Reads the changes of every repository reviews are shown for, see
     review_repositories().
@@ -205,7 +239,9 @@ def find_change(repository: Repository, reference: str) -> Change:
 
     Args:
         repository: the repository.
-        reference: an overview number or a Change-Id prefix.
+        reference: an overview number or a Change-Id prefix. A prefix no
+            change in review has finds a submitted change, see
+            submitted_change().
 
     Returns:
         The change.
@@ -213,7 +249,10 @@ def find_change(repository: Repository, reference: str) -> Change:
     Raises:
         ChangeError: no change or several fit.
     """
-    return _find_in(changes_in_stack(repository), reference)
+    changes = changes_in_stack(repository)
+    if _is_in(changes, reference):
+        return _find_in(changes, reference)
+    return submitted_change(repository, reference)
 
 
 def find_change_anywhere(reference: str) -> Change:
@@ -222,7 +261,9 @@ def find_change_anywhere(reference: str) -> Change:
     repository.
 
     Args:
-        reference: an overview number, a Change-Id prefix or repo:prefix.
+        reference: an overview number, a Change-Id prefix or repo:prefix. A
+            prefix no change in review has finds a submitted change, see
+            submitted_change_anywhere().
 
     Returns:
         The change.
@@ -235,10 +276,9 @@ def find_change_anywhere(reference: str) -> Change:
     if colon:
         changes = [change for change in changes
                    if name in (change.repository_name, change.repository.path.name)]
-        if not changes:
-            raise ChangeError(f'no repository {name} with changes in review')
-        reference = rest
-    return _find_in(changes, reference)
+    if _is_in(changes, rest):
+        return _find_in(changes, rest)
+    return submitted_change_anywhere(reference)
 
 
 def submitted_change(repository: Repository, reference: str) -> Change:
@@ -421,6 +461,21 @@ def submitted_note(change: Change, old: dict[str, Any]) -> dict[str, Any]:
     return note
 
 
+def _is_in(changes: list[Change], reference: str) -> bool:
+    """Tells whether a reference is for the changes in review, see
+    _find_in(): a number, or a prefix one of them has.
+
+    Args:
+        changes: the changes in review.
+        reference: an overview number or a Change-Id prefix.
+
+    Returns:
+        True if _find_in() decides about it.
+    """
+    return reference.isdigit() or any(change.change_id.startswith(reference)
+                                      for change in changes)
+
+
 def _find_in(changes: list[Change], reference: str) -> Change:
     """Finds the change of a list a reference refers to.
 
@@ -460,8 +515,12 @@ def update_change(repository: Repository, change_id: str, edit: Callable[[Change
     Returns:
         What edit returned.
 
+    A submitted change is changed too, its note is the one of its latest
+    patch set, see submitted_from(). The edit refuses what a submitted
+    change doesn't take, like votes.
+
     Raises:
-        ChangeError: the change is not in review any more.
+        ChangeError: the change is neither in review nor submitted.
     """
     with review_lock(repository):
         for change in changes_in_stack(repository):
@@ -469,6 +528,13 @@ def update_change(repository: Repository, change_id: str, edit: Callable[[Change
                 result = edit(change)
                 write_note(repository, change.commit, note_of(change))
                 return result
+        on_base = _base_commit(repository, change_id)
+        if on_base is not None and patch_sets_of(repository, change_id):
+            change = submitted_from(repository, change_id, *on_base, has_lock=True)
+            old = read_note(repository, change.commit)
+            result = edit(change)
+            write_note(repository, change.commit, submitted_note(change, old))
+            return result
     raise ChangeError(f'the change {change_id[:8]} is not in review any more')
 
 
