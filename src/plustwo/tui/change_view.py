@@ -19,7 +19,7 @@ from plustwo.model.place import COMMIT_MSG, PATCHSET_LEVEL, split_place
 from plustwo.model.version import BASE, LATEST
 from plustwo.model.vote import CODE_REVIEW, VERIFIED
 from plustwo.review.renames import own_sources
-from plustwo.review.changes import changes_in_stack, find_change
+from plustwo.review.changes import find_change, related_changes
 from plustwo.review.compare import (
     can_compare, compare_label, compared_renames, diff_command, versions_to_compare)
 from plustwo.review.history import follow_latest, right_side
@@ -286,12 +286,11 @@ class ChangeView:
             # The commit message stays first, the first real file is shown.
             files.index = 1 if len(files.files) > 1 else 0
         stack = self._stack_pane
-        # A submitted change left its stack, it is shown alone.
-        stack.changes = [change] if change.is_submitted else [
-            other for other in changes_in_stack(self._repository) if other.topic == change.topic]
+        # A submitted change shows the ones it was submitted with.
+        stack.changes = related_changes(change)
         if STACK != self._focus:
             stack.index = stack.row_of(self._change_id)
-        stack.marks = {} if change.is_submitted else stack_marks(stack.changes)
+        stack.marks = stack_marks(stack.changes)
         self._message_pane.message = commit_message_parts(self._repository, change.commit)
         # Where it is the user's turn, like the dashboard's "▶ you"
         user = current_user()

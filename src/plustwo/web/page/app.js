@@ -222,7 +222,8 @@ async function renderChange(id, file) {
   const hiddenNote = sidebarWasShown ? null : el('p', {class: 'dim'},
     `File ${change.files.findIndex((entry) => entry.path === state.file) + 1}/${change.files.length}: `,
     state.file === COMMIT_MSG ? 'Commit message' : state.file);
-  view.replaceChildren(...[changeHeader(change), patchSetsView(change), changeLevelThreads(change),
+  view.replaceChildren(...[changeHeader(change), relationChain(change), patchSetsView(change),
+                          changeLevelThreads(change),
                           toolbar(change),
                           hiddenNote,
                           el('div', {class: 'layout'}, sidebarWasShown ? fileList(change) : null,
@@ -312,6 +313,20 @@ function changeHeader(change) {
       change.submitted ? null : turnChip(change.turn)),
     change.problems.length
       ? el('p', {class: 'dim'}, 'Not ready to submit: ', change.problems.join('; ')) : null);
+}
+
+// The changes of the stack, like Gerrit's relation chain: of a submitted
+// change the ones it was submitted with. Newest on top, like in Gerrit.
+function relationChain(change) {
+  if (change.stack.length < 2) return null;
+  return el('div', {class: 'relation-chain'}, el('h2', {}, 'Relation chain'),
+    el('table', {class: 'list'}, el('tbody', {}, [...change.stack].reverse().map((other) =>
+      el('tr', {class: other.id === change.id ? 'selected' : ''},
+        el('td', {}, other.id === change.id ? other.subject
+          : el('a', {href: `#/c/${state.repo}/${other.id}`}, other.subject)),
+        el('td', {class: 'dim'}, other.short_id),
+        el('td', {}, other.submitted ? el('span', {class: 'chip'}, 'Submitted')
+          : voteChip('CR', other.code_review)))))));
 }
 
 function changeLevelThreads(change) {

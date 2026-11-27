@@ -22,6 +22,7 @@ from test_stacks import ENVIRONMENT, FUTURE, ROOT, Repository
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'src'))
 from plustwo.git.repository import Repository as GitRepository
+from plustwo.review.changes import find_change, related_changes
 from plustwo.web.server import make_server
 
 
@@ -168,6 +169,9 @@ class SubmittedTest(unittest.TestCase):
             self.assertEqual(200, status, change)
             self.assertTrue(change['submitted'])
             self.assertEqual([], change['problems'])
+            # The relation chain: the change submitted along, oldest first
+            self.assertEqual(['Add a', 'Add b'], [other['subject'] for other in change['stack']])
+            self.assertTrue(all(other['submitted'] for other in change['stack']))
             body = {'repo': 0, 'id': change_id}
             status, data = request('/api/action', {**body, 'action': 'comment',
                                                    'place': 'b.txt:1', 'text': 'Why?'})
@@ -218,6 +222,39 @@ class SubmittedTest(unittest.TestCase):
         # A whole number only
         repo.change('config', 'review.submitted-days', 'many')
         self.assertIn(submitted_id, repo.change('list'))
+
+    def test_former_stack(self):
+        # Rebased base: the stack is found again by the topic of the submit
+        # records and the order of the base, another stack's change ends it.
+        repo = self.repo
+        self.submitted_stack()
+        self.rebase_base()
+        repo.git('switch', '--quiet', '-c', 'other', 'main')
+        repo.commit('c.txt', 'c\n', 'Add c')
+        repo.change('upload')
+        repo.approve('1')
+        repo.change('submit', '1')
+        environment = dict(os.environ)
+        os.environ.update(ENVIRONMENT)
+        try:
+            repository = GitRepository(self.directory)
+            for subject in ('Add a', 'Add b'):
+                change_id = repo.git('log', '-1', '--format=%(trailers:key=Change-Id,valueonly)',
+                                     f':/^{subject}')
+                change = find_change(repository, change_id[:8])
+                stack = related_changes(change)
+                self.assertEqual(['Add a', 'Add b'], [other.subject for other in stack])
+                self.assertTrue(all(other.is_submitted for other in stack))
+                # Each of them got the rebased commit as a patch set
+                self.assertEqual([repo.git('rev-parse', 'main~2'), repo.git('rev-parse', 'main~1')],
+                                 [other.patch_sets[other.latest_patch_set()] for other in stack])
+            change_id = repo.git('log', '-1', '--format=%(trailers:key=Change-Id,valueonly)',
+                                 'main')
+            self.assertEqual(['Add c'], [other.subject for other in related_changes(
+                find_change(repository, change_id[:8]))])
+        finally:
+            os.environ.clear()
+            os.environ.update(environment)
 
 
 if __name__ == '__main__':

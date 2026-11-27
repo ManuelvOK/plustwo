@@ -267,6 +267,78 @@ def recently_submitted(repository: Repository, in_review: set[str] | None = None
     return changes
 
 
+def former_stack(change: Change) -> list[Change]:
+    """Finds the changes a submitted change was submitted with, like
+    Gerrit's relation chain by parent order: the run of consecutive
+    commits on its base branch (first parents) whose changes have a
+    submit record with its topic. Another commit in between ends the run.
+
+    Args:
+        change: the submitted change.
+
+    Returns:
+        The changes, marked submitted, oldest first, the change among them.
+        Only the change without a topic or a commit on the base.
+    """
+    repository = change.repository
+    on_base = _base_commit(repository, change.change_id)
+    if not change.topic or on_base is None:
+        return [change]
+    commit, base = on_base
+    in_review = {other.change_id for other in changes_in_stack(repository)}
+    topics_of = {other.change_id: other.topic for other in closed_changes(repository, in_review)
+                 if other.submitted_time}
+    log_format = '--format=%H%x1f%(trailers:key=Change-Id,valueonly,separator=%x1f)%x1e'
+
+    def run_of(*arguments: str) -> list[tuple[str, str]]:
+        """Follows base commits while their changes have the topic.
+
+        Args:
+            *arguments: git log's arguments that list the commits, the
+                nearest first.
+
+        Returns:
+            (commit, Change-Id) per commit of the run, nearest first.
+        """
+        run = []
+        output = repository.git('log', '--first-parent', log_format, *arguments, check=False)
+        for record in filter(str.strip, output.split('\x1e')):
+            other_commit, *change_ids = record.strip('\n').split('\x1f')
+            change_id = next((other for other in change_ids if other), '')
+            if topics_of.get(change_id) != change.topic:
+                break
+            run.append((other_commit, change_id))
+        return run
+
+    older = run_of(f'{commit}~', '--') if repository.git(
+        'rev-parse', '--verify', '--quiet', f'{commit}~', check=False) else []
+    newer = run_of('--reverse', '--ancestry-path', f'{commit}..refs/heads/{base}', '--')
+    stack = []
+    for other_commit, change_id in older[::-1] + [(commit, change.change_id)] + newer:
+        if change_id == change.change_id:
+            stack.append(change)
+        else:
+            stack.append(submitted_from(repository, change_id, other_commit, base))
+    return stack
+
+
+def related_changes(change: Change) -> list[Change]:
+    """Finds the changes of a change's stack, for the stack pane and the
+    relation chain.
+
+    Args:
+        change: the change.
+
+    Returns:
+        The changes of its open stack, or for a submitted change the ones
+        it was submitted with, see former_stack(). Oldest first.
+    """
+    if change.is_submitted:
+        return former_stack(change)
+    return [other for other in changes_in_stack(change.repository)
+            if other.topic == change.topic]
+
+
 def all_changes(list_name: str | None = None, with_submitted: bool = False) -> list[Change]:
     """Reads the changes of every repository reviews are shown for, see
     review_repositories().

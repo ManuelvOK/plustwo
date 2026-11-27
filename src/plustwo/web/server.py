@@ -33,7 +33,8 @@ from plustwo.model.place import COMMIT_MSG, NEW_SIDE, place_label, split_place
 from plustwo.model.roles import REVIEWER
 from plustwo.model.vote import CODE_REVIEW
 from plustwo.review.renames import own_sources
-from plustwo.review.changes import changes_in_stack, find_change, recently_submitted
+from plustwo.review.changes import (
+    changes_in_stack, find_change, recently_submitted, related_changes)
 from plustwo.review.compare import (
     compare_label, compared_files, compared_renames, diff_endpoints, old_path_of)
 from plustwo.review.file_diff import file_diff_rows
@@ -256,6 +257,7 @@ class Server:
                 'message_parts': dict(zip(('subject', 'body', 'trailers'),
                                           commit_message_parts(repository, change.commit))),
                 'patch_sets': sorted(change.patch_sets),
+                'stack': [change_summary(other) for other in related_changes(change)],
                 'verified_required': change.needs_verified,
                 'problems': [] if change.is_submitted else change.submit_problems(),
                 'files': files,

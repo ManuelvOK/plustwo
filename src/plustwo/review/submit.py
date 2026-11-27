@@ -61,6 +61,7 @@ def submittable_in(stack: list[Change]) -> set[str]:
 # The marks of a stack's changes, see stack_marks()
 _SUBMITTABLE_MARK = '✓'
 _APPROVED_MARK = '+2'
+_SUBMITTED_MARK = 'S'
 
 
 def _is_review_finished(change: Change) -> bool:
@@ -87,8 +88,12 @@ def stack_marks(stack: list[Change]) -> dict[str, str]:
         those submit would take now, or _APPROVED_MARK for those whose
         review is finished but which can't be submitted yet, as when a
         change below isn't ready, Verified is missing or the stack needs a
-        rebase. Changes without a mark are left out.
+        rebase. Changes without a mark are left out. Submitted changes,
+        as of a former stack (see former_stack()), get _SUBMITTED_MARK.
     """
+    submitted = {change.change_id: _SUBMITTED_MARK for change in stack if change.is_submitted}
+    if submitted:
+        return submitted
     submittable = submittable_in(stack)
     return {change.change_id: _SUBMITTABLE_MARK if change.change_id in submittable
             else _APPROVED_MARK for change in stack
