@@ -290,54 +290,77 @@ def former_stack(change: Change) -> list[Change]:
     Gerrit's relation chain by parent order: the run of consecutive
     commits on its base branch (first parents) whose changes have a
     submit record with its topic. Another commit in between ends the run.
+    The changes of that topic still open on top of the run follow, as
+    after a submit of part of a stack.
 
     Args:
         change: the submitted change.
 
     Returns:
-        The changes, marked submitted, oldest first, the change among them.
-        Only the change without a topic or a commit on the base.
+        The changes, the submitted ones marked so, oldest first, the change
+        among them. Only the change without a topic or a commit on the base.
     """
     repository = change.repository
     on_base = _base_commit(repository, change.change_id)
     if not change.topic or on_base is None:
         return [change]
     commit, base = on_base
-    in_review = {other.change_id for other in changes_in_stack(repository)}
-    topics_of = {other.change_id: other.topic for other in closed_changes(repository, in_review)
-                 if other.submitted_time}
-    log_format = '--format=%H%x1f%(trailers:key=Change-Id,valueonly,separator=%x1f)%x1e'
-
-    def run_of(*arguments: str) -> list[tuple[str, str]]:
-        """Follows base commits while their changes have the topic.
-
-        Args:
-            *arguments: git log's arguments that list the commits, the
-                nearest first.
-
-        Returns:
-            (commit, Change-Id) per commit of the run, nearest first.
-        """
-        run = []
-        output = repository.git('log', '--first-parent', log_format, *arguments, check=False)
-        for record in filter(str.strip, output.split('\x1e')):
-            other_commit, *change_ids = record.strip('\n').split('\x1f')
-            change_id = next((other for other in change_ids if other), '')
-            if topics_of.get(change_id) != change.topic:
-                break
-            run.append((other_commit, change_id))
-        return run
-
-    older = run_of(f'{commit}~', '--') if repository.git(
-        'rev-parse', '--verify', '--quiet', f'{commit}~', check=False) else []
-    newer = run_of('--reverse', '--ancestry-path', f'{commit}..refs/heads/{base}', '--')
-    stack = []
-    for other_commit, change_id in older[::-1] + [(commit, change.change_id)] + newer:
-        if change_id == change.change_id:
-            stack.append(change)
-        else:
-            stack.append(submitted_from(repository, change_id, other_commit, base))
+    in_stack = changes_in_stack(repository)
+    topics_of = _submitted_topics(repository, in_stack)
+    older = _submitted_run(repository, topics_of, change.topic, f'{commit}~') \
+        if repository.git('rev-parse', '--verify', '--quiet', f'{commit}~', check=False) else []
+    newer = _submitted_run(repository, topics_of, change.topic, '--reverse', '--ancestry-path',
+                           f'{commit}..refs/heads/{base}')
+    run = older[::-1] + [(commit, change.change_id)] + newer
+    stack = [change if change_id == change.change_id
+             else submitted_from(repository, change_id, other_commit, base)
+             for other_commit, change_id in run]
+    above = [other for other in in_stack if other.topic == change.topic]
+    if above and repository.git('rev-parse', f'{above[0].commit}^', check=False) == run[-1][0]:
+        stack += above
     return stack
+
+
+def _submitted_topics(repository: Repository, in_stack: list[Change]) -> dict[str, str]:
+    """Reads the topics of the submit records of the closed changes.
+
+    Args:
+        repository: the repository.
+        in_stack: the changes of the open stacks.
+
+    Returns:
+        Each submitted change's Change-Id, mapped to its record's topic.
+    """
+    in_review = {other.change_id for other in in_stack}
+    return {other.change_id: other.topic for other in closed_changes(repository, in_review)
+            if other.submitted_time}
+
+
+def _submitted_run(repository: Repository, topics_of: dict[str, str], topic: str,
+                   *arguments: str) -> list[tuple[str, str]]:
+    """Follows base commits while their changes were submitted with a topic.
+
+    Args:
+        repository: the repository.
+        topics_of: the submit records' topics, see _submitted_topics().
+        topic: the topic.
+        *arguments: git log's arguments that list the commits, the nearest
+            first.
+
+    Returns:
+        (commit, Change-Id) per commit of the run, nearest first.
+    """
+    run = []
+    output = repository.git('log', '--first-parent',
+                            '--format=%H%x1f%(trailers:key=Change-Id,valueonly,separator=%x1f)%x1e',
+                            *arguments, '--', check=False)
+    for record in filter(str.strip, output.split('\x1e')):
+        commit, *change_ids = record.strip('\n').split('\x1f')
+        change_id = next((other for other in change_ids if other), '')
+        if topics_of.get(change_id) != topic:
+            break
+        run.append((commit, change_id))
+    return run
 
 
 def related_changes(change: Change) -> list[Change]:
@@ -348,13 +371,27 @@ def related_changes(change: Change) -> list[Change]:
         change: the change.
 
     Returns:
-        The changes of its open stack, or for a submitted change the ones
-        it was submitted with, see former_stack(). Oldest first.
+        The changes of its open stack, after the ones of its topic
+        submitted right below it, as after a submit of part of the stack.
+        For a submitted change the ones it was submitted with, see
+        former_stack(). Oldest first.
     """
     if change.is_submitted:
         return former_stack(change)
-    return [other for other in changes_in_stack(change.repository)
-            if other.topic == change.topic]
+    repository = change.repository
+    in_stack = changes_in_stack(repository)
+    stack = [other for other in in_stack if other.topic == change.topic]
+    fork = repository.git('rev-parse', '--verify', '--quiet', f'{stack[0].commit}^',
+                          check=False) if stack else ''
+    # Cheap first: only a submitted change below needs the submit records
+    fork_id = change_id_of(repository, fork) if fork else None
+    if not fork_id or any(fork_id == other.change_id for other in in_stack) \
+            or not patch_sets_of(repository, fork_id):
+        return stack
+    topics_of = _submitted_topics(repository, in_stack)
+    below = _submitted_run(repository, topics_of, change.topic, fork)
+    return [submitted_from(repository, change_id, commit, change.base)
+            for commit, change_id in below[::-1]] + stack
 
 
 def all_changes(list_name: str | None = None, with_submitted: bool = False) -> list[Change]:

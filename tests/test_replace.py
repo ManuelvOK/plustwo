@@ -99,6 +99,17 @@ class ReplaceTest(unittest.TestCase):
         for change_id in ids[1:]:
             self.assertEqual(1, len(repo.git('for-each-ref',
                                              f'refs/plustwo/patchsets/{change_id}/').split('\n')))
+        environment = dict(os.environ)
+        os.environ.update(ENVIRONMENT)
+        try:
+            repository = GitRepository(self.directory)
+            for change_id in ids:
+                stack = related_changes(find_change(repository, change_id[:8]))
+                self.assertEqual(ids, [other.change_id for other in stack])
+                self.assertEqual([True, False, False], [other.is_submitted for other in stack])
+        finally:
+            os.environ.clear()
+            os.environ.update(environment)
         self.assertIn('Submitted', repo.change('submit', ids[2][:8]))
         self.assertEqual(['Add x2', 'Add x1', 'Add c', 'Add b', 'Add a', 'Base'],
                          self.subjects())

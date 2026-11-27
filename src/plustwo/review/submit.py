@@ -101,15 +101,16 @@ def stack_marks(stack: list[Change]) -> dict[str, str]:
         review is finished but which can't be submitted yet, as when a
         change below isn't ready, Verified is missing or the stack needs a
         rebase. Changes without a mark are left out. Submitted changes,
-        as of a former stack (see former_stack()), get _SUBMITTED_MARK.
+        as of a former stack (see former_stack()) or below an open one,
+        get _SUBMITTED_MARK.
     """
     submitted = {change.change_id: _SUBMITTED_MARK for change in stack if change.is_submitted}
-    if submitted:
-        return submitted
+    stack = [change for change in stack if not change.is_submitted]
     submittable = submittable_in(stack)
-    return {change.change_id: _SUBMITTABLE_MARK if change.change_id in submittable
-            else _APPROVED_MARK for change in stack
-            if change.change_id in submittable or _is_review_finished(change)}
+    return {**submitted, **{change.change_id: _SUBMITTABLE_MARK
+                            if change.change_id in submittable else _APPROVED_MARK
+                            for change in stack
+                            if change.change_id in submittable or _is_review_finished(change)}}
 
 
 @dataclass
