@@ -25,7 +25,7 @@ THREAD_ACTIONS = ('send', 'done', 'ack', 'resolve')
 
 
 def reply_to_thread(repository: Repository, interface: 'Interface', change_id: str,
-                    comment: Comment, anchor: BoxAnchor = None) -> None:
+                    comment: Comment, anchor: 'BoxAnchor' = None) -> None:
     """Writes a reply as a draft (r), in the comment box.
 
     Args:
@@ -48,7 +48,7 @@ def reply_to_thread(repository: Repository, interface: 'Interface', change_id: s
 
 
 def edit_draft(repository: Repository, interface: 'Interface', change_id: str, comment: Comment,
-               anchor: BoxAnchor = None) -> None:
+               anchor: 'BoxAnchor' = None) -> None:
     """Edits a thread's draft (e). Saving it empty deletes it.
 
     Args:
