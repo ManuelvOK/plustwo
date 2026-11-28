@@ -6,17 +6,19 @@ a submit writes them in place and replays the later base commits.
 
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_stacks import ENVIRONMENT, Repository
+from test_stacks import ENVIRONMENT, ROOT, Repository
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'src'))
 from plustwo.git.repository import Repository as GitRepository
 from plustwo.review.changes import find_change, related_changes
+from plustwo.review.stacks import replacement
 
 
 class ReplaceTest(unittest.TestCase):
@@ -216,6 +218,40 @@ class ReplaceTest(unittest.TestCase):
         self.assertIn('rebased, 1 new', repo.change('rebase', '--topic', 'later'))
         self.assertEqual(repo.git('rev-parse', 'main'),
                          repo.git('rev-parse', 'refs/plustwo/stacks/later~1'))
+
+    def test_no_rebase(self):
+        # A replacing stack needs no rebase and refuses one, the submit
+        # replays the base onto it
+        repo = self.repo
+        self.base()
+        self.reopen()
+        repo.change('upload', '--topic', 'again')
+        stack = repo.stack('again')
+        self.assertNotIn('rebase', repo.change('list'))
+        output = repo.change('rebase', '--topic', 'again', check=False)
+        self.assertIn('again replaces 3 changes on main, a submit replays main onto it', output)
+        self.assertEqual(stack, repo.stack('again'))
+        rewrite = replacement(GitRepository(repo.path), 'again')
+        self.assertEqual('replaces 3 on main', rewrite.label(is_short=True))
+
+    def test_replay_error(self):
+        # git can't write the replayed commits without a committer: an
+        # error, no traceback, the base stays
+        repo = self.repo
+        self.base()
+        self.reopen()
+        repo.change('upload', '--topic', 'again')
+        self.approve_all(3)
+        main = repo.git('rev-parse', 'main')
+        repo.git('config', 'user.useConfigOnly', 'true')
+        environment = {key: value for key, value in ENVIRONMENT.items()
+                       if not key.startswith(('GIT_COMMITTER_', 'EMAIL'))}
+        result = subprocess.run([str(ROOT / 'plustwo'), 'submit', '3'], cwd=repo.path,
+                                env=environment, capture_output=True, text=True)
+        self.assertNotEqual(0, result.returncode)
+        self.assertNotIn('Traceback', result.stderr)
+        self.assertIn('Committer identity unknown', result.stderr)
+        self.assertEqual(main, repo.git('rev-parse', 'main'))
 
     def test_topic_on_reopen(self):
         repo = self.repo
