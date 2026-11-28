@@ -181,8 +181,10 @@ def _mark(tokens: list[_Token], edits: list[list[CharacterRange]]) -> None:
 
 def _pairs(old: list[_Token], new: list[_Token], new_of_old: dict[int, int],
            n_removed: int, n_added: int) -> list[LinePair]:
-    """Pairs each old line with the new line most of its kept tokens went
-    to, in order. The other lines stand alone.
+    """Pairs each old line with the new line its first kept token went to,
+    so line starts stay side by side. When that line is taken, with the
+    one most of its kept tokens went to, in order. The other lines stand
+    alone.
 
     Args:
         old: the old block's tokens.
@@ -195,15 +197,18 @@ def _pairs(old: list[_Token], new: list[_Token], new_of_old: dict[int, int],
         The pairs, top to bottom, see LinePair.
     """
     went: dict[int, collections.Counter[int]] = collections.defaultdict(collections.Counter)
+    first: dict[int, int] = {}
     for index, token in enumerate(old):
         if index in new_of_old:
             went[token[0]][new[new_of_old[index]][0]] += 1
-    # Most common() keeps the first of equal counts, the upper line
-    target = {line: counts.most_common(1)[0][0] for line, counts in went.items()}
+            first.setdefault(token[0], new[new_of_old[index]][0])
     result: list[LinePair] = []
     new_at = 0
     for line in range(n_removed):
-        partner = target.get(line)
+        partner = first.get(line)
+        if partner is not None and partner < new_at:
+            # Most common() keeps the first of equal counts, the upper line
+            partner = went[line].most_common(1)[0][0]
         if partner is None or partner < new_at:
             result.append((line, None))
             continue

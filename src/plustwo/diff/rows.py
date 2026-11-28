@@ -35,9 +35,10 @@ class Half:
             edits. The interfaces give it the strong shade, a paired line
             only on its edits.
         is_reflowed: whether the line is part of a reflowed block, see
-            reflowed(): its words stay, only the line breaks moved. Its
-            edits are the words that really changed. The interfaces show
-            it like a moved line.
+            reflowed(), and none of its words changed, only the line
+            breaks moved. The interfaces show it like a moved line. A
+            line of the block with changed words is an ordinary removed
+            or added one, its edits are those words.
     """
     type: str
     number: int | None = None
@@ -175,7 +176,7 @@ def _edit_rows(old_lines: Sequence[str], new_lines: Sequence[str], edit: Edit,
                 for half, index, edits in ((old, old_index, reflow.old_edits),
                                            (new, new_index, reflow.new_edits)):
                     if index is not None:
-                        half.is_reflowed, half.edits = True, edits[index]
+                        half.is_reflowed, half.edits = not edits[index], edits[index]
                 rows.append(Row(old, new))
                 continue
             pair = (intraline_pair(old.text, new.text, whitespace)

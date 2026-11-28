@@ -238,6 +238,19 @@ class FixtureTest(Checks, unittest.TestCase):
         reflow = reflowed(['result = compute(alpha, beta,', '                 gamma)'],
                           ['result = compute(', '    alpha, beta, gamma)'])
         self.assertEqual((reflow.old_edits, reflow.new_edits), ([[], []], [[], []]))
+        # Words put in front: line starts stay side by side, though most
+        # of the first line's words went to the second
+        reflow = reflowed(['- What is due on a night d, computed from the plan and the key log:',
+                           '    - hand-out: the person has an assignment on night d, and',
+                           '      their key for the room is not out'],
+                          ['- Keys are handed out on a day. What is due on a day',
+                           '  d is computed from the plan and the key log:',
+                           '    - hand-out: the person has an assignment on the night',
+                           '      starting on d, and their key for the room is not out'])
+        self.assertEqual(reflow.pairs, [(0, 0), (None, 1), (1, 2), (2, 3)])
+        # A line start that went to the end of the line above
+        reflow = reflowed(['a b', 'c d e f g'], ['a b c', 'd e f g'])
+        self.assertEqual(reflow.pairs, [(0, 0), (1, 1)])
         # Edits line by line, rewrites and single lines are no reflow
         self.assertIsNone(reflowed(['x = 1', 'y = 2'], ['x = 10', 'y = 20']))
         self.assertIsNone(reflowed(['completely', 'other text'], ['nothing alike', 'at all']))
@@ -256,6 +269,14 @@ class FixtureTest(Checks, unittest.TestCase):
                             for half in (row.old, row.new) if half.is_reflowed]
         self.assertEqual(reflowed_numbers, [(REMOVED, 1), (ADDED, 1), (REMOVED, 2), (ADDED, 2)])
         self.assertFalse(any(half.edits for row in rows[:2] for half in (row.old, row.new)))
+        # In a reflowed block, lines with changed words are ordinary ones
+        rows = side_by_side_rows(['The quick brown fox jumps over', 'the lazy dog and runs away.'],
+                                 ['The quick brown fox leaps over the', 'lazy dog and runs away.'],
+                                 [(1, 3, 1, 3)])
+        self.assertEqual([(half.number, half.is_reflowed, half.edits) for row in rows
+                          for half in (row.old, row.new)],
+                         [(1, False, [(20, 25)]), (1, False, [(20, 25)]),
+                          (2, True, []), (2, True, [])])
 
     def test_intraline_whitespace(self):
         # What the whitespace mode ignores isn't marked
