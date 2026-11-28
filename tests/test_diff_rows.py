@@ -278,6 +278,14 @@ class FixtureTest(Checks, unittest.TestCase):
                          [(1, False, [(20, 25)]), (1, False, [(20, 25)]),
                           (2, True, []), (2, True, [])])
 
+    def test_intraline_slid(self):
+        # An inserted or deleted run that could sit at several places is
+        # put between words, not into the name before it
+        old, new = "{HOSTELS_PATH, PEOPLE_PATH}", "{HOSTELS_PATH, KEYS_PATH, PEOPLE_PATH}"
+        self.assertEqual(intraline_edits(old, new), ([], [(15, 26)]))
+        self.assertEqual(intraline_edits(new, old), ([(15, 26)], []))
+        self.assertEqual(intraline_edits('x = foo(bar)', 'x = foo(bar, baz)'), ([], [(11, 16)]))
+
     def test_intraline_whitespace(self):
         # What the whitespace mode ignores isn't marked
         self.assertEqual(intraline_edits('a = b  ', 'a = c'), ([(4, 7)], [(4, 5)]))

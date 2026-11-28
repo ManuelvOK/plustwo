@@ -48,6 +48,50 @@ def _widened(begin: int, end: int, text: str) -> CharacterRange:
     return begin, end
 
 
+def _at_boundary(text: str, index: int) -> bool:
+    """Tells whether a position is between two words, not inside one.
+
+    Args:
+        text: the line.
+        index: the position, before the character of that index.
+
+    Returns:
+        True at the ends and unless word characters are on both sides.
+    """
+    return not (0 < index < len(text) and _is_word_character(text[index - 1])
+                and _is_word_character(text[index]))
+
+
+def _slid(begin: int, end: int, text: str, low: int, high: int) -> int:
+    """Finds where to put an inserted or deleted run of characters that
+    could sit at several places, like "a, [b, ]c" and "a[, b], c". Like
+    git's sliding of hunks: the run moves within the equal characters
+    around it, to where both its ends are between words, the last such
+    place for ties.
+
+    Args:
+        begin: the run's first character in text.
+        end: the character after the run.
+        text: the side the run is on.
+        low: how far left the run may start, the begin of the equal text
+            before it.
+        high: how far right it may end, the end of the equal text after it.
+
+    Returns:
+        The run's new begin, its length stays.
+    """
+    while low < begin and text[begin - 1] == text[end - 1]:
+        begin, end = begin - 1, end - 1
+    best, best_score = begin, -1
+    while True:
+        score = _at_boundary(text, begin) + _at_boundary(text, end)
+        if score >= best_score:
+            best, best_score = begin, score
+        if end >= high or text[begin] != text[end]:
+            return best
+        begin, end = begin + 1, end + 1
+
+
 def _merged_ranges(ranges: Iterable[CharacterRange]) -> list[CharacterRange]:
     """Joins overlapping and touching ranges.
 
@@ -161,9 +205,24 @@ def intraline_pair(old: str, new: str, whitespace: str = 'none'
 
     # The edits of the characters, close ones joined
     edits: list[tuple[int, int, int, int]] = []
-    for tag, old_begin, old_end, new_begin, new_end in matcher.get_opcodes():
+    opcodes = matcher.get_opcodes()
+    for at, (tag, old_begin, old_end, new_begin, new_end) in enumerate(opcodes):
         if 'equal' == tag:
             continue
+        # A run only inserted or deleted slides to the words, see _slid()
+        before = opcodes[at - 1] if at and 'equal' == opcodes[at - 1][0] else None
+        after = opcodes[at + 1] if at + 1 < len(opcodes) and 'equal' == opcodes[at + 1][0] \
+            else None
+        if 'insert' == tag:
+            begin = _slid(new_begin, new_end, new_compared,
+                          before[3] if before else new_begin, after[4] if after else new_end)
+            old_begin = old_end = old_begin + begin - new_begin
+            new_begin, new_end = begin, new_end + begin - new_begin
+        elif 'delete' == tag:
+            begin = _slid(old_begin, old_end, old_compared,
+                          before[1] if before else old_begin, after[2] if after else old_end)
+            new_begin = new_end = new_begin + begin - old_begin
+            old_begin, old_end = begin, old_end + begin - old_begin
         if edits and (old_begin - edits[-1][1] <= _INTRALINE_COALESCE
                       or new_begin - edits[-1][3] <= _INTRALINE_COALESCE):
             edits[-1] = (edits[-1][0], old_end, edits[-1][2], new_end)
