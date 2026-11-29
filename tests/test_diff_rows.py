@@ -235,6 +235,8 @@ class FixtureTest(Checks, unittest.TestCase):
         reflow = reflowed(['    # A long comment that was', '    # wrapped at a narrow width.'],
                           ['    # A long comment that was wrapped', '    # at a narrow width.'])
         self.assertEqual((reflow.old_edits, reflow.new_edits), ([[], []], [[], []]))
+        # The words that went to another line, the comment markers stay
+        self.assertEqual((reflow.old_moved, reflow.new_moved), ([[], [(6, 13)]], [[(30, 37)], []]))
         reflow = reflowed(['result = compute(alpha, beta,', '                 gamma)'],
                           ['result = compute(', '    alpha, beta, gamma)'])
         self.assertEqual((reflow.old_edits, reflow.new_edits), ([[], []], [[], []]))
@@ -251,6 +253,11 @@ class FixtureTest(Checks, unittest.TestCase):
         # A line start that went to the end of the line above
         reflow = reflowed(['a b', 'c d e f g'], ['a b c', 'd e f g'])
         self.assertEqual(reflow.pairs, [(0, 0), (1, 1)])
+        self.assertEqual((reflow.old_moved, reflow.new_moved), ([[], [(0, 1)]], [[(4, 5)], []]))
+        # A line without a partner: all its words moved
+        reflow = reflowed(['one two three four', 'five'], ['one two', 'three four', 'five'])
+        self.assertEqual((reflow.pairs, reflow.old_moved, reflow.new_moved),
+                         ([(0, 0), (None, 1), (1, 2)], [[(8, 18)], []], [[], [(0, 10)], []]))
         # Edits line by line, rewrites and single lines are no reflow
         self.assertIsNone(reflowed(['x = 1', 'y = 2'], ['x = 10', 'y = 20']))
         self.assertIsNone(reflowed(['completely', 'other text'], ['nothing alike', 'at all']))
@@ -268,7 +275,9 @@ class FixtureTest(Checks, unittest.TestCase):
         reflowed_numbers = [(half.type, half.number) for row in rows
                             for half in (row.old, row.new) if half.is_reflowed]
         self.assertEqual(reflowed_numbers, [(REMOVED, 1), (ADDED, 1), (REMOVED, 2), (ADDED, 2)])
-        self.assertFalse(any(half.edits for row in rows[:2] for half in (row.old, row.new)))
+        # Their edits are the word that went to the other line
+        self.assertEqual([(row.old.edits, row.new.edits) for row in rows[:2]],
+                         [([], [(20, 27)]), ([(0, 7)], [])])
         # In a reflowed block, lines with changed words are ordinary ones
         rows = side_by_side_rows(['The quick brown fox jumps over', 'the lazy dog and runs away.'],
                                  ['The quick brown fox leaps over the', 'lazy dog and runs away.'],
@@ -276,7 +285,7 @@ class FixtureTest(Checks, unittest.TestCase):
         self.assertEqual([(half.number, half.is_reflowed, half.edits) for row in rows
                           for half in (row.old, row.new)],
                          [(1, False, [(20, 25)]), (1, False, [(20, 25)]),
-                          (2, True, []), (2, True, [])])
+                          (2, True, [(0, 3)]), (2, True, [])])
 
     def test_intraline_slid(self):
         # An inserted or deleted run that could sit at several places is

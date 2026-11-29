@@ -900,7 +900,8 @@ function showHelp() {
     el('p', {class: 'dim'}, `Preset ${state.keys.preset}. Click a line number to comment.`),
     el('p', {class: 'dim'}, 'Colours: red removed, green added, blue from changes below, '
        + 'purple partly from below, teal moved (like git diff --color-moved) or reflowed (only the line breaks moved). The strong '
-       + 'shade is new text: a whole line without a partner, or the changed part of a line.'),
+       + 'shade is new text: a whole line without a partner, or the changed part of a line, '
+       + 'in a reflow the words that went to another line.'),
     el('table', {}, el('tbody', {}, rows)));
   document.getElementById('help-dialog').showModal();
 }

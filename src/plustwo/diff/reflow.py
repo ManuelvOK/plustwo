@@ -37,10 +37,17 @@ class Reflow:
         pairs: the pairs of lines, top to bottom, see LinePair.
         old_edits: per removed line, the character ranges of changed words.
         new_edits: per added line, the character ranges of changed words.
+        old_moved: per removed line, the character ranges of words that
+            went to another line than its partner, or all of them for a
+            line without one.
+        new_moved: per added line, the character ranges of words that came
+            from another line than its partner's.
     """
     pairs: list[LinePair]
     old_edits: list[list[CharacterRange]]
     new_edits: list[list[CharacterRange]]
+    old_moved: list[list[CharacterRange]]
+    new_moved: list[list[CharacterRange]]
 
 
 # A token of a block: (line index, begin, end, text)
@@ -138,8 +145,18 @@ def _reflowed(removed: tuple[str, ...], added: tuple[str, ...]) -> Reflow | None
         if 'equal' != tag:
             _mark(old[old_begin:old_end], old_edits)
             _mark(new[new_begin:new_end], new_edits)
-    return Reflow(_pairs(old, new, new_of_old, len(removed), len(added)),
-                  old_edits, new_edits)
+    pairs = _pairs(old, new, new_of_old, len(removed), len(added))
+    partner_of_old = {line: partner for line, partner in pairs if line is not None}
+    old_of_new = {new_index: index for index, new_index in new_of_old.items()}
+    old_moved: list[list[CharacterRange]] = [[] for _ in removed]
+    new_moved: list[list[CharacterRange]] = [[] for _ in added]
+    _mark_runs(old, old_moved, [index in new_of_old
+                                and new[new_of_old[index]][0] != partner_of_old[old[index][0]]
+                                for index in range(len(old))])
+    _mark_runs(new, new_moved, [index in old_of_new
+                                and partner_of_old[old[old_of_new[index]][0]] != new[index][0]
+                                for index in range(len(new))])
+    return Reflow(pairs, old_edits, new_edits, old_moved, new_moved)
 
 
 def _breaks_moved(old: list[_Token], new: list[_Token], new_of_old: dict[int, int]) -> bool:
@@ -177,6 +194,24 @@ def _mark(tokens: list[_Token], edits: list[list[CharacterRange]]) -> None:
         by_line[line] = (min(first[0], begin), max(first[1], end))
     for line, character_range in by_line.items():
         edits[line].append(character_range)
+
+
+def _mark_runs(tokens: list[_Token], ranges: list[list[CharacterRange]],
+               marked: list[bool]) -> None:
+    """Adds the runs of marked tokens to their lines' ranges, see _mark().
+
+    Args:
+        tokens: a block's tokens.
+        ranges: the ranges per line, changed in place.
+        marked: per token, whether it is marked.
+    """
+    begin = None
+    for index, is_marked in enumerate(marked + [False]):
+        if is_marked and begin is None:
+            begin = index
+        elif not is_marked and begin is not None:
+            _mark(tokens[begin:index], ranges)
+            begin = None
 
 
 def _pairs(old: list[_Token], new: list[_Token], new_of_old: dict[int, int],

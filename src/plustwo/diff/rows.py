@@ -36,7 +36,8 @@ class Half:
             only on its edits.
         is_reflowed: whether the line is part of a reflowed block, see
             reflowed(), and none of its words changed, only the line
-            breaks moved. The interfaces show it like a moved line. A
+            breaks moved. The interfaces show it like a moved line,
+            its edits are the words that went to another line. A
             line of the block with changed words is an ordinary removed
             or added one, its edits are those words.
     """
@@ -173,10 +174,12 @@ def _edit_rows(old_lines: Sequence[str], new_lines: Sequence[str], edit: Edit,
                    if new_index is not None else Half(EMPTY))
             old.is_moved, new.is_moved = old.number in moved[0], new.number in moved[1]
             if reflow:
-                for half, index, edits in ((old, old_index, reflow.old_edits),
-                                           (new, new_index, reflow.new_edits)):
+                for half, index, edits, went in (
+                        (old, old_index, reflow.old_edits, reflow.old_moved),
+                        (new, new_index, reflow.new_edits, reflow.new_moved)):
                     if index is not None:
-                        half.is_reflowed, half.edits = not edits[index], edits[index]
+                        half.is_reflowed = not edits[index]
+                        half.edits = went[index] if half.is_reflowed else edits[index]
                 rows.append(Row(old, new))
                 continue
             pair = (intraline_pair(old.text, new.text, whitespace)
