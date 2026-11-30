@@ -143,23 +143,40 @@ class Repository:
         return path if path.is_absolute() else (self.path / path).absolute()
 
     @functools.cached_property
-    def git_directory(self) -> Path:
-        """The repository's .git directory, which git is asked for once.
+    def common_directory(self) -> Path:
+        """The .git directory all worktrees of the repository share, which
+        git is asked for once. Outside a worktree it is the .git directory.
 
         Returns:
             The absolute path.
         """
-        return Path(self.git('rev-parse', '--absolute-git-dir'))
+        path = Path(self.git('rev-parse', '--git-common-dir'))
+        return path if path.is_absolute() else (self.path / path).absolute()
+
+    def common_path(self, name: str) -> Path:
+        """Builds the absolute path of a file plustwo keeps for the whole
+        repository, like its settings, its state and the review lock. git
+        rev-parse --git-path would give a worktree its own copy of a name
+        git doesn't know.
+
+        Args:
+            name: the file's path relative to the shared .git directory.
+
+        Returns:
+            The absolute path.
+        """
+        return self.common_directory / name
 
     @functools.cached_property
     def config_file(self) -> Path:
-        """The repository's settings file, inside .git, asked for once.
+        """The repository's settings file, inside the .git directory all
+        worktrees share.
 
         Returns:
             The absolute path of the file, in git config syntax, which need
             not exist.
         """
-        return self.git_path('plustwo/config')
+        return self.common_path('plustwo/config')
 
 
 def run_git(*arguments: str, check: bool = True) -> str:

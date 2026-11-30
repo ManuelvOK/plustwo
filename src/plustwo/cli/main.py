@@ -429,7 +429,7 @@ def _check_command(arguments: Arguments) -> None:
     value = run_check(repository, topic)
     if value is None:
         raise ChangeError('no check set up: plustwo config checks.command "make check"')
-    print(f'{topic}: Verified{value:+d}, log in {repository.git_path("plustwo/check.log")}')
+    print(f'{topic}: Verified{value:+d}, log in {repository.common_path("plustwo/check.log")}')
 
 
 def _check_run_command(arguments: Arguments) -> None:
@@ -443,7 +443,7 @@ def _check_run_command(arguments: Arguments) -> None:
     try:
         run_check(repository, arguments.topic, arguments.commit)
     finally:
-        pid_file = repository.git_path('plustwo/check.pid')
+        pid_file = repository.common_path('plustwo/check.pid')
         if pid_file.exists() and arguments.commit in pid_file.read_text():
             pid_file.unlink()
 

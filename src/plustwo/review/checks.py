@@ -26,7 +26,7 @@ def _cancel_check(repository: Repository) -> None:
     Args:
         repository: the repository.
     """
-    pid_file = repository.git_path('plustwo/check.pid')
+    pid_file = repository.common_path('plustwo/check.pid')
     if not pid_file.exists():
         return
     with contextlib.suppress(ValueError, ProcessLookupError, PermissionError):
@@ -54,7 +54,7 @@ def start_check(repository: Repository, topic: str) -> bool:
                                 topic, top], cwd=repository.path, start_new_session=True,
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL)
-    pid_file = repository.git_path('plustwo/check.pid')
+    pid_file = repository.common_path('plustwo/check.pid')
     pid_file.parent.mkdir(parents=True, exist_ok=True)
     pid_file.write_text(f'{process.pid} {top}\n')
     return True
@@ -79,14 +79,14 @@ def run_check(repository: Repository, topic: str, commit: str | None = None) -> 
         return None
     commit = commit or repository.git('rev-parse', stack_ref(topic))
     # The worktree at the commit
-    worktree = repository.git_path('plustwo/check')
+    worktree = repository.common_path('plustwo/check')
     if not (worktree / '.git').exists():
         repository.git('worktree', 'prune')
         repository.git('worktree', 'add', '--detach', '--force', str(worktree), commit)
     else:
         Repository(worktree).git('checkout', '--quiet', '--detach', '--force', commit)
     # The steps, logged
-    log_path = repository.git_path('plustwo/check.log')
+    log_path = repository.common_path('plustwo/check.log')
     with open(log_path, 'w') as log:
         status = 0
         for step in filter(None, (setting(repository, 'checks.setup'), command)):

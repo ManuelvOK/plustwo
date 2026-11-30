@@ -93,7 +93,7 @@ to that command. [TESTING.md](TESTING.md) walks through everything by hand.
 
 Settings are files in git config syntax, so nothing goes into git's own
 config: `~/.config/plustwo/config` for you, `.git/plustwo/config` for one
-repository (it wins).
+repository (it wins), shared by all its worktrees.
 
     plustwo config --global keys.preset emacs
     plustwo config review.base develop

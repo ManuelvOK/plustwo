@@ -28,7 +28,7 @@ def review_lock(repository: Repository) -> Iterator[None]:
     Yields:
         Nothing. The lock is held while the with block runs.
     """
-    path = repository.git_path('git-change.lock')
+    path = repository.common_path('git-change.lock')
     depths: dict[str, int] = _held.__dict__.setdefault('depths', {})
     if depths.get(str(path)):
         depths[str(path)] += 1

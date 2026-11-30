@@ -189,7 +189,7 @@ def _legacy_setting(key: str, repository: Repository) -> str:
     home = Path.home()
     xdg = Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config')
     stamps = tuple(_file_stamp(path) for path in (
-        repository.git_directory / 'config', home / '.gitconfig', xdg / 'git' / 'config'))
+        repository.common_directory / 'config', home / '.gitconfig', xdg / 'git' / 'config'))
     return _read_legacy_setting(key, repository, stamps)
 
 

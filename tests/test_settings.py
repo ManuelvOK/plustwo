@@ -54,6 +54,15 @@ class SettingsTest(unittest.TestCase):
         listed = self.plustwo('config').stdout
         self.assertIn('review.base=develop', listed)
 
+    def test_worktrees_share_settings(self):
+        self.git('commit', '--quiet', '--allow-empty', '-m', 'Base')
+        self.plustwo('config', 'review.base', 'trunk')
+        self.git('worktree', 'add', '--quiet', '-b', 'side', str(self.directory / 'side'))
+        result = subprocess.run([str(ROOT / 'plustwo'), 'config', 'review.base'],
+                                cwd=self.directory / 'side', env=self.environment,
+                                capture_output=True, text=True, check=True)
+        self.assertEqual('trunk', result.stdout.strip())
+
     def test_nothing_goes_into_git_config(self):
         self.plustwo('config', 'review.base', 'trunk')
         self.plustwo('config', '--global', 'keys.preset', 'emacs')
