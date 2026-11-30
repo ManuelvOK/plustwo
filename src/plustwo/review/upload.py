@@ -37,7 +37,8 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
         branch: the local branch, None for the checked out one.
         topic: the stack's topic, None for the topic of the submit record
             of a submitted change the stack reopens, else the branch's
-            name without a leading review/.
+            name without a leading review/, or the topic of the stack the
+            branch grows. A given topic is never replaced by another.
         is_wip: True or False marks every change of the stack work in
             progress or ready, like Gerrit's %wip and %ready. None leaves
             the marks.
@@ -53,7 +54,8 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
     Raises:
         ChangeError: HEAD is detached without a topic, the branch is the
             base, has no commits beyond it or a commit without Change-Id, a
-            change is in another stack, from_change isn't in the stack, or
+            change is in another stack, a reopened change's topic is an
+            open stack's with other changes, from_change isn't in the stack, or
             nothing changed.
     """
     with review_lock(repository):
@@ -76,10 +78,12 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
                                   'amend it to get one.')
             change_ids.append(change_id)
         in_review = {change.change_id: change.topic for change in changes_in_stack(repository)}
+        is_topic_given = topic is not None
         topic = topic or _reopened_topic(repository, change_ids, in_review) \
             or topic_of_branch(branch or '')
         has_grown = False
-        if not repository.git('rev-parse', '--verify', '--quiet', stack_ref(topic), check=False):
+        if not is_topic_given and not repository.git('rev-parse', '--verify', '--quiet',
+                                                     stack_ref(topic), check=False):
             others = {in_review[change_id] for change_id in change_ids if change_id in in_review}
             if 1 == len(others):
                 topic, has_grown = others.pop(), True
@@ -151,6 +155,10 @@ def _reopened_topic(repository: Repository, change_ids: list[str],
     Returns:
         The topic of the submit record on the latest patch set of the
         first change in no open stack that has one, None if none has.
+
+    Raises:
+        ChangeError: an open stack with other changes has that topic, the
+            upload would replace it.
     """
     for change_id in change_ids:
         if change_id in in_review:
@@ -159,5 +167,13 @@ def _reopened_topic(repository: Repository, change_ids: list[str],
         if patch_sets:
             record = read_note(repository, patch_sets[max(patch_sets)]).get('submit') or {}
             if record.get('topic'):
-                return str(record['topic'])
+                topic = str(record['topic'])
+                others = sorted(other for other, other_topic in in_review.items()
+                                if other_topic == topic and other not in change_ids)
+                if others:
+                    raise ChangeError(
+                        f'{change_id[:8]} was submitted with the topic {topic}, whose open '
+                        f'stack has other changes ({", ".join(other[:8] for other in others)}). '
+                        'Upload with --topic <name>.')
+                return topic
     return None

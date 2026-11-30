@@ -321,5 +321,29 @@ class SubmittedTest(unittest.TestCase):
             os.environ.update(environment)
 
 
+    def test_reopen_keeps_open_stack_of_its_topic(self):
+        # The submitted changes' topic belongs to an open stack again: a
+        # reopening upload must not replace it, a given topic wins.
+        repo = self.repo
+        self.submitted_stack()
+        repo.git('switch', '--quiet', '-c', 'more', 'main')
+        repo.commit('c.txt', 'c\n', 'Add c')
+        repo.change('upload', '--topic', 'feature')
+        open_stack = repo.stack('feature')
+        repo.git('switch', '--quiet', '-c', 'fix', 'main~2')
+        repo.git('cherry-pick', repo.git('log', '-1', '--format=%H', '--grep=^Add a$', 'main'))
+        repo.write('a.txt', 'a fixed\n')
+        repo.git('commit', '--quiet', '--amend', '--no-edit', '-a')
+        self.assertIn('--topic', repo.change('upload', check=False))
+        self.assertEqual(open_stack, repo.stack('feature'))
+        repo.change('upload', '--topic', 'fix-a')
+        self.assertEqual(repo.git('rev-parse', 'fix'), repo.stack('fix-a'))
+        # A change of the open stack under another topic is refused, not
+        # put into the open stack.
+        repo.git('switch', '--quiet', '-c', 'on-more', 'more')
+        repo.commit('d.txt', 'd\n', 'Add d')
+        self.assertIn('already', repo.change('upload', '--topic', 'other', check=False))
+        self.assertEqual(open_stack, repo.stack('feature'))
+
 if __name__ == '__main__':
     unittest.main()
