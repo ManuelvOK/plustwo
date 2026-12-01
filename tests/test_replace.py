@@ -172,6 +172,32 @@ class ReplaceTest(unittest.TestCase):
         self.assertNotIn('conflicts', repo.change('inbox'))
         self.assertIn('replaces 2 changes on main', repo.change('list'))
 
+    def test_conflict_with_own_old_version(self):
+        # Submitting the lower change alone replays the old version of the
+        # higher one, which conflicts: it is in the stack already, so the
+        # author gets no request, the reviewer is told to submit both
+        repo = self.repo
+        repo.commit('a.txt', 'a\n', 'Add a')
+        repo.commit('a.txt', 'a\nmore\n', 'Extend a')
+        main = repo.git('rev-parse', 'main')
+        repo.git('switch', '--quiet', '-c', 'again', 'main~2')
+        repo.git('cherry-pick', 'main~1')
+        repo.write('a.txt', 'a fixed\n')
+        repo.git('commit', '--quiet', '--amend', '--no-edit', '-a')
+        repo.git('cherry-pick', '--strategy-option=theirs', 'main')
+        repo.write('a.txt', 'a fixed\nmore\n')
+        repo.git('commit', '--quiet', '--amend', '--no-edit', '-a')
+        repo.change('upload', '--topic', 'again')
+        self.assertIn('replaces 2 changes on main', repo.change('list'))
+        self.approve_all(2)
+        output = repo.change('submit', '1', check=False)
+        self.assertIn(f'the old version of {self.change_id("main")[:8]} in this stack', output)
+        self.assertIn('Submit them together', output)
+        self.assertEqual(main, repo.git('rev-parse', 'main'))
+        self.assertNotIn('conflicts', repo.change('inbox'))
+        self.assertIn('replaced 2', repo.change('submit', '2'))
+        self.assertEqual('a fixed\nmore', repo.git('show', 'main:a.txt'))
+
     def test_base_checked_out_here(self):
         repo = self.repo
         self.base()

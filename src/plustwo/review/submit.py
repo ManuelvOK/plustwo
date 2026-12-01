@@ -203,7 +203,8 @@ def submit(repository: Repository, change_id: str, do_force: bool = False) -> Su
     without a worktree. Other stacks that forked from the rewritten part
     move onto the new commits, with new patch sets. A conflict in the
     replay changes nothing and asks the author to take the conflicting
-    commit into the stack.
+    commit into the stack. The old version of a change higher up in the
+    stack only asks to submit up to it.
 
     Args:
         repository: the repository.
@@ -311,6 +312,14 @@ def _rewrite_base(repository: Repository, change: Change, rewrite: Replacement
     replayed, conflict = replay(repository, rewrite.replayed, change.commit)
     if conflict is not None:
         name = repository.git('log', '-1', '--format=%h %s', '--abbrev=8', conflict)
+        conflict_id = change_id_of(repository, conflict)
+        if conflict_id and any(conflict_id == change_id_of(repository, commit)
+                               for commit in stack_commits(repository, change.topic)):
+            # The old version of a change higher up in this stack: it is
+            # in the stack already, only its new version fits on top
+            raise ChangeError(f'{name} on {base}, the old version of {conflict_id[:8]} in '
+                              f'this stack, conflicts with {change.short_id()}. Submit them '
+                              f'together, up to {conflict_id[:8]}.')
         request_rebase(repository, repository.git('rev-parse', stack_ref(change.topic)), name)
         raise ChangeError(f'{name} on {base} conflicts with the stack {change.topic}, the '
                           'author is asked to take it into the stack')
