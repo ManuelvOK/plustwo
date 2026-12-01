@@ -101,7 +101,7 @@ repository (it wins), shared by all its worktrees.
 
 | #  | Key                     | Meaning                                                  |
 |----|-------------------------|----------------------------------------------------------|
-| 1  | `review.base`           | the base branch, default `main`                          |
+| 1  | `review.base`           | base branch of new stacks, default `main`                |
 | 2  | `keys.preset`           | `vim` (default), `emacs` or `gerrit`                     |
 | 3  | `keys.<action>`         | keys of one action, e.g. `keys.reply = R`, see `?`       |
 | 4  | `diff.whitespace`       | `none`, `trailing`, `changed` or `all`, `W` cycles them  |

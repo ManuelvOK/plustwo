@@ -36,6 +36,12 @@ topic. Its name is the stack's topic (a leading `review/` is dropped):
 Keep one logical change per commit. The reviewer sees the stack commit by
 commit.
 
+A stack keeps the base branch of its first upload: the setting
+`review.base`, or the base of the stack your branch grows. For a stack on
+another branch, upload it with `--base <branch>`. On an existing stack
+that moves it there, and so does `plustwo move-stack <topic> <branch>`
+without an upload.
+
 Uploading copies your stack to the review's own refs, like a push to a
 Gerrit server. What the reviewer does there (a rebase, a submit) never
 touches your branch. `plustwo pull` brings it in.

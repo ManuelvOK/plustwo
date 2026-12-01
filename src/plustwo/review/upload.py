@@ -6,17 +6,19 @@ from plustwo.git.commits import change_id_of
 from plustwo.git.errors import ChangeError
 from plustwo.git.lock import review_lock
 from plustwo.git.notes import read_note, write_note
-from plustwo.git.refs import commits_between, current_branch
+from plustwo.git.refs import STACK_PREFIX, commits_between, current_branch
 from plustwo.git.repository import Repository
 from plustwo.model.change import Change
 from plustwo.review.changes import change_from, changes_in_stack, note_of, reference_change_id
 from plustwo.review.patch_sets import add_patch_set, patch_sets_of
 from plustwo.review.setup import ensure_layout
-from plustwo.review.stacks import set_stack_base, stack_bases, stack_ref, topic_of_branch
+from plustwo.review.stacks import (
+    set_stack_base, stack_base, stack_bases, stack_ref, submitted_below, topic_of_branch)
 
 
 def upload(repository: Repository, branch: str | None = None, topic: str | None = None,
-           is_wip: bool | None = None, from_change: str | None = None
+           is_wip: bool | None = None, from_change: str | None = None,
+           base: str | None = None
            ) -> tuple[list[tuple[Change, int, str | None]], str, bool, str | None]:
     """Uploads the stack of a local branch: its commits that are not on the
     base branch. Like a push to Gerrit's refs/for/, every commit that isn't
@@ -27,10 +29,11 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
     set gets that note, whatever an amend copied to the local commit. A
     pending rebase request is cleared. A branch on top of another stack
     makes that stack bigger, under its topic, like a longer relation chain
-    in Gerrit. The uploader's base branch is recorded as the stack's, like
-    the target branch of a Gerrit change. An upload from a branch on
-    another base moves the stack there. A stack that brings back submitted
-    changes reopens them, under the topic they were submitted with.
+    in Gerrit. The stack's base branch is recorded, like the target branch
+    of a Gerrit change: an upload of a stack keeps it, only a given base
+    moves the stack. A stack that brings back submitted changes reopens
+    them, under the topic they were submitted with. Submitted commits at
+    the bottom, as above a base branch that was moved back, are left out.
 
     Args:
         repository: the repository.
@@ -45,6 +48,9 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
         from_change: a change of the stack, see reference_change_id(). Then
             only it and the changes above it are marked work in progress,
             or it and the changes below it ready. None for all.
+        base: the base branch, None for the stack's recorded one, else the
+            one of the stack the branch grows, else the setting
+            review.base, see upload_base().
 
     Returns:
         ((change, patch set number, patch set type) per new patch set, the
@@ -52,24 +58,30 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
         away from or None).
 
     Raises:
-        ChangeError: HEAD is detached without a topic, the branch is the
-            base, has no commits beyond it or a commit without Change-Id, a
+        ChangeError: HEAD is detached without a topic, the base branch
+            doesn't exist, the branch is the base, has no commits beyond
+            it or a commit without Change-Id, a
             change is in another stack, a reopened change's topic is an
             open stack's with other changes, from_change isn't in the stack, or
             nothing changed.
     """
     with review_lock(repository):
         ensure_layout(repository)
-        base = base_branch(repository)
         branch = branch or current_branch(repository)
         if branch is None and topic is None:
             raise ChangeError('HEAD is detached, check out a branch or give a topic')
+        tip = repository.git('rev-parse', branch or 'HEAD')
+        base = base or upload_base(repository, topic or topic_of_branch(branch or ''), tip)
+        if not repository.git('rev-parse', '--verify', '--quiet', f'refs/heads/{base}',
+                              check=False):
+            raise ChangeError(f'there is no branch {base}, upload with --base <branch>')
         if base == branch:
             raise ChangeError(f'{base} is the base branch, upload from another branch')
-        tip = repository.git('rev-parse', branch or 'HEAD')
         commits = commits_between(repository, base, tip)
+        commits = commits[submitted_below(repository, commits):]
         if not commits:
-            raise ChangeError(f'{branch or "HEAD"} has no commits beyond {base}')
+            raise ChangeError(f'{branch or "HEAD"} has no commits beyond {base} and the '
+                              'submitted changes')
         change_ids = []
         for commit in commits:
             change_id = change_id_of(repository, commit)
@@ -177,3 +189,26 @@ def _reopened_topic(repository: Repository, change_ids: list[str],
                         'Upload with --topic <name>.')
                 return topic
     return None
+
+
+def upload_base(repository: Repository, topic: str, tip: str) -> str:
+    """Finds the base branch of an upload that names none.
+
+    Args:
+        repository: the repository.
+        topic: the stack's topic, as far as known before the upload.
+        tip: the commit uploaded.
+
+    Returns:
+        The recorded base of the stack of the topic, else the one of the
+        newest stack whose top the tip contains (the branch grows it), else
+        the setting review.base.
+    """
+    if topic and repository.git('rev-parse', '--verify', '--quiet', stack_ref(topic),
+                                check=False):
+        return stack_base(repository, topic)
+    grown = repository.git('for-each-ref', '--sort=-committerdate', '--count=1',
+                           '--format=%(refname)', f'--merged={tip}', STACK_PREFIX, check=False)
+    if grown:
+        return stack_base(repository, grown[len(STACK_PREFIX):])
+    return base_branch(repository)

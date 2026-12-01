@@ -58,8 +58,11 @@ every command and docs/architecture.md for the layers of the code.
   local branch or checkout. `plustwo pull` brings them to the author.
   A stack's own commits stop at the topmost commit below it without
   Change-Id, or whose Change-Id is on the base and that is not its
-  change's open patch set (`first_own_commit()`), so old commits left
-  below a stack by a rewrite of the base never join it.
+  change's open patch set (`first_own_commit()`), or that is a submitted
+  patch set (latest, with a submit record) wherever the base is. So old
+  commits left below a stack by a rewrite of the base, or above a base
+  moved back, never join it. upload leaves those out too
+  (`submitted_below()`).
 - Replacing stacks (`replacement()` in review/stacks.py): a stack that
   forks below the base tip and whose Change-Ids are on the base after the
   fork point brings back submitted changes. It replaces the base commits
@@ -71,13 +74,18 @@ every command and docs/architecture.md for the layers of the code.
   reflog message, other stacks that forked from a rewritten commit move
   onto its new counterpart (new patch sets, or a rebase request). A
   conflict changes nothing and puts `rebase_conflict` ("<short>
-  <subject>" of the base commit) next to `rebase_requested`. upload of
+  <subject>" of the base commit) next to `rebase_requested`, unless the
+  conflicting commit is the old version of a change higher up in the
+  stack: then submit refuses and says to submit up to it. upload of
   such a stack takes the topic of the submit record as its default.
 - `refs/plustwo/bases/<topic>`: the base branch of a stack, a symbolic
-  ref to `refs/heads/<base>`, like Gerrit's target branch. upload records
-  the uploader's `review.base`, an upload with another base moves the
-  stack. Listing, rebase checks, rebase and submit use it, stacks without
-  one the setting. It stays after a submit, so `show` finds submitted
+  ref to `refs/heads/<base>`, like Gerrit's target branch. upload keeps
+  a stack's recorded base, a new stack takes `--base`, else the base of
+  the stack it grows, else `review.base` (`upload_base()`). Only
+  `upload --base` and `move-stack TOPIC BASE` (like Gerrit's Move Change,
+  refuses a base that would add commits to the stack) move it.
+  Listing, rebase checks, rebase and submit use it, stacks without one
+  the setting. It stays after a submit, so `show` finds submitted
   changes on it. Delete it with `git symbolic-ref --delete`, never
   `update-ref -d` (that deletes the branch).
 - `refs/plustwo/patchsets/<Change-Id>/<n>`: the patch sets. A submitted
@@ -120,9 +128,9 @@ every command and docs/architecture.md for the layers of the code.
   XDG_STATE_HOME into `.test/`, tests never touch the real state.
 - Settings: own files in git config syntax, read with `git config --file`:
   `~/.config/plustwo/config` (user) and `.git/plustwo/config` (repository,
-  wins). `review.base` is the base branch, default main. The old git
-  config `change.base` is still read, `plustwo init` moves it. Never put
-  settings into git's own config (the user's wish).
+  wins). `review.base` is the base branch of new stacks, default main.
+  The old git config `change.base` is still read, `plustwo init` moves
+  it. Never put settings into git's own config (the user's wish).
 
 ## Checking changes
 

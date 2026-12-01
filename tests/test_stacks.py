@@ -465,8 +465,10 @@ class FlowTest(unittest.TestCase):
         repo.change('config', 'review.base', 'spec')
         repo.change('upload')
         repo.change('config', '--unset', 'review.base')
-        # Same commits, base main: the spec commit joins the stack
-        output = repo.change('upload')
+        # The setting is for new stacks, the stack keeps its base
+        self.assertIn('nothing changed', repo.change('upload', check=False))
+        # Same commits, base main given: the spec commit joins the stack
+        output = repo.change('upload', '--base', 'main')
         self.assertIn('feature: moved from spec to main', output)
         self.assertIn('Spec', repo.change('list'))
         self.assertEqual(repo.git('symbolic-ref', 'refs/plustwo/bases/feature'),

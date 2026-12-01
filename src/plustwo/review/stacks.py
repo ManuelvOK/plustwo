@@ -202,7 +202,9 @@ def first_own_commit(repository: Repository, base: str, entries: list[tuple[str,
     stack: the topmost commit without Change-Id, or with one that is on the
     base branch and is not its change's open patch set (an older patch
     set, or one with a submit record). So old submitted commits never
-    become part of a stack.
+    become part of a stack. A submitted patch set itself stops it wherever
+    the base branch is, so a base branch moved back below it doesn't give
+    it to the stacks on top, see submitted_below().
 
     Args:
         repository: the repository.
@@ -216,12 +218,35 @@ def first_own_commit(repository: Repository, base: str, entries: list[tuple[str,
     """
     for index in range(len(entries) - 1, -1, -1):
         commit, change_id = entries[index]
-        if change_id and latest.get(change_id) == commit \
-                and 'submit' not in notes.get(commit, {}):
+        is_latest = bool(change_id) and latest.get(change_id) == commit
+        if is_latest and 'submit' not in notes.get(commit, {}):
             continue
-        if not change_id or change_id_on_branch(repository, change_id, base):
+        if not change_id or is_latest or change_id_on_branch(repository, change_id, base):
             return index + 1
     return 0
+
+
+def submitted_below(repository: Repository, commits: list[str]) -> int:
+    """Finds how many commits at the bottom of a branch are submitted
+    already: up to the topmost one that is its change's latest patch set
+    and has a submit record. The same commit means the same history below
+    it, so all of those are submitted. They show up above a base branch
+    that was moved back, an upload leaves them out.
+
+    Args:
+        repository: the repository.
+        commits: the commits, oldest first.
+
+    Returns:
+        The number of submitted commits at the bottom.
+    """
+    latest = set(latest_patch_sets(repository).values())
+    candidates = [commit for commit in commits if commit in latest]
+    if not candidates:
+        return 0
+    notes = read_notes(repository, candidates)
+    return max((index + 1 for index, commit in enumerate(commits)
+                if commit in latest and 'submit' in notes.get(commit, {})), default=0)
 
 
 def latest_patch_sets(repository: Repository) -> dict[str, str]:

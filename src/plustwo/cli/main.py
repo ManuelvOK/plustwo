@@ -57,15 +57,24 @@ Usage:
     plustwo diff CHANGE [A [B]]         diff between patch sets, shown by
                                         git's pager. --tool opens vimdiff.
     plustwo rdiff CHANGE [A [B]]        range-diff between patch sets
-    plustwo upload [CHANGE] [--topic TOPIC] [--wip [C] | --ready [C]]
+    plustwo upload [CHANGE] [--topic TOPIC] [--base BASE]
+                   [--wip [C] | --ready [C]]
                                         uploads the stack of the checked out
                                         branch (or of the branch with CHANGE):
                                         every changed commit becomes the next
                                         patch set. TOPIC defaults to the
-                                        branch name without review/. --wip
+                                        branch name without review/. BASE
+                                        defaults to the stack's base, else
+                                        the base of the stack the branch
+                                        grows, else review.base. A given
+                                        BASE moves the stack there. --wip
                                         and --ready mark the whole stack, or
                                         C and the changes above it (--wip) or
                                         below it (--ready).
+    plustwo move-stack TOPIC BASE       gives a stack another base branch,
+                                        like Gerrit's Move Change. Move the
+                                        stacks off a branch before resetting
+                                        it.
     plustwo pull                        brings the reviewer's rebase or submit
                                         into the checked out branch
     plustwo rebase CHANGE|--topic TOPIC
@@ -244,6 +253,7 @@ from plustwo.review.changes import (
 from plustwo.review.checks import run_check, start_check
 from plustwo.review.compare import diff_command, range_diff_command
 from plustwo.review.moves import move_place, move_text, move_thread
+from plustwo.review.move import move_stack
 from plustwo.review.pull import pull
 from plustwo.review.rebase import rebase_stack
 from plustwo.review.setup import add_change_id, ensure_layout, init_repository
@@ -359,7 +369,8 @@ def _upload_command(arguments: Arguments) -> None:
     repository = _working_repository()
     branch = branch_with_change(repository, reference) if reference else None
     uploaded, topic, has_grown, moved_from = upload(
-        repository, branch, arguments.topic, is_wip=is_wip, from_change=from_change)
+        repository, branch, arguments.topic, is_wip=is_wip, from_change=from_change,
+        base=arguments.base)
     if start_check(repository, topic):
         print(f'{topic}: check started, it votes Verified')
     if has_grown:
@@ -384,6 +395,17 @@ def _upload_command(arguments: Arguments) -> None:
               '`plustwo answer` lines like "I3f2a #4 move a.cc:12":')
         print('\n'.join(f'  {line}' for line in lost))
         print('`plustwo show --ported CHANGE` shows them with the lines around them')
+
+
+def _move_stack_command(arguments: Arguments) -> None:
+    """Gives a stack another base branch.
+
+    Args:
+        arguments: the command line, with topic and base.
+    """
+    repository = _working_repository()
+    old = move_stack(repository, arguments.topic, arguments.base)
+    print(f'{arguments.topic}: moved from {old} to {arguments.base}')
 
 
 def _rebase_command(arguments: Arguments) -> None:
@@ -777,10 +799,13 @@ def _parse_arguments(argv: list[str]) -> Arguments:
     upload_parser = command('upload', _upload_command, 'upload the stack of a branch',
                             ('change', optional))
     upload_parser.add_argument('--topic')
+    upload_parser.add_argument('--base', help="the stack's base branch, moves it there")
     upload_parser.add_argument('--wip', nargs='?', const='', metavar='CHANGE',
                                help='mark it (or CHANGE and the ones above) work in progress')
     upload_parser.add_argument('--ready', nargs='?', const='', metavar='CHANGE',
                                help='mark it (or CHANGE and the ones below) ready for review')
+    command('move-stack', _move_stack_command, 'give a stack another base branch', 'topic',
+            'base')
     command('pull', _pull_command, "bring the reviewer's rebase or submit into the branch")
     command('rebase', _rebase_command, 'rebase a stack onto the base branch',
             ('change', optional)).add_argument('--topic')
