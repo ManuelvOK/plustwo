@@ -98,9 +98,12 @@ def review_repositories(list_name: str | None = None) -> list[Repository]:
 
     Returns:
         The registered repositories (of the list, if given)
-        that still exist. Without a list, the working directory's
-        repository comes first when it isn't registered, so nothing changes
-        until the first register.
+        that still exist, one per shared .git directory: worktrees of one
+        repository share its refs, so they would show each change twice.
+        The working directory's worktree stands for its repository, else
+        the first registered one does. Without a list, the working
+        directory's repository comes first when it isn't registered, so
+        nothing changes until the first register.
 
     Raises:
         ChangeError: there is no list of that name.
@@ -110,15 +113,29 @@ def review_repositories(list_name: str | None = None) -> list[Repository]:
         names = repository_lists().get(list_name)
         if names is None:
             raise ChangeError(f'no list {list_name}')
-        return [known[name] for name in names if name in known and known[name].path.exists()]
-    repositories = [repository for repository in known.values() if repository.path.exists()]
+        repositories = [known[name] for name in names
+                        if name in known and known[name].path.exists()]
+    else:
+        repositories = [repository for repository in known.values() if repository.path.exists()]
     try:
         here = Repository.of_working_directory()
     except ChangeError:
-        return repositories
-    if here not in repositories:
-        repositories.insert(0, here)
-    return repositories
+        here = None
+    by_directory: dict[Path, Repository] = {}
+    for repository in repositories:
+        by_directory.setdefault(repository.common_directory, repository)
+    if here is not None:
+        shared = by_directory.get(here.common_directory)
+        if shared is not None:
+            repositories[repositories.index(shared)] = here
+        elif not list_name:
+            repositories.insert(0, here)
+    unique = []
+    for repository in repositories:
+        if repository not in unique and repository in (
+                here, by_directory.get(repository.common_directory)):
+            unique.append(repository)
+    return unique
 
 
 def repository_name(repository: Repository) -> str:

@@ -25,6 +25,9 @@ class Repository:
     # repository.
     _found: ClassVar[dict[str, 'Repository']] = {}
 
+    # Each working tree's shared .git directory, see common_directory.
+    _common_directories: ClassVar[dict[Path, Path]] = {}
+
     def __init__(self, path: str | Path) -> None:
         """Wraps the working tree of a repository, without asking git.
 
@@ -142,16 +145,21 @@ class Repository:
         path = Path(self.git('rev-parse', '--git-path', name))
         return path if path.is_absolute() else (self.path / path).absolute()
 
-    @functools.cached_property
+    @property
     def common_directory(self) -> Path:
         """The .git directory all worktrees of the repository share, which
-        git is asked for once. Outside a worktree it is the .git directory.
+        git is asked for once per path, also across objects: the
+        interface's poll builds new ones. Outside a worktree it is the .git
+        directory.
 
         Returns:
             The absolute path.
         """
-        path = Path(self.git('rev-parse', '--git-common-dir'))
-        return path if path.is_absolute() else (self.path / path).absolute()
+        if self.path not in self._common_directories:
+            path = Path(self.git('rev-parse', '--git-common-dir'))
+            self._common_directories[self.path] = \
+                path if path.is_absolute() else (self.path / path).absolute()
+        return self._common_directories[self.path]
 
     def common_path(self, name: str) -> Path:
         """Builds the absolute path of a file plustwo keeps for the whole

@@ -68,6 +68,22 @@ class RegistryTest(unittest.TestCase):
         alpha.change('restore', 'feat')
         self.assertTrue(alpha.stack('feat'))
 
+    def test_worktree_counts_once(self):
+        # A worktree shares its repository's refs: registered both, its
+        # changes show once and a Change-Id fits one change
+        alpha, _beta = self.repos
+        self.upload(alpha)
+        path = Path(self.directory.name) / 'alpha-wt'
+        alpha.git('worktree', 'add', '--quiet', '--detach', str(path))
+        worktree = object.__new__(Repository)
+        worktree.path = path
+        alpha.change('register')
+        worktree.change('register')
+        change_id = alpha.git('log', '-1', '--format=%(trailers:key=Change-Id,valueonly)', 'feat')
+        for repo in (alpha, worktree):
+            self.assertIn('Incoming (1)', repo.change('list'))
+            self.assertIn('added', repo.change('comment', change_id, 'f.txt:1', 'x'))
+
     def test_folding_and_order(self):
         alpha, _beta = self.repos
         self.upload(alpha)
