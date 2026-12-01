@@ -144,8 +144,9 @@ class FlowTest(unittest.TestCase):
         self.assertIn('not line 2', repo.change('comment', '2', 'b.txt:2', 'x', check=False))
         self.assertIn('#1 added', repo.change('comment', '2', 'b.txt:1', 'Fine line'))
         self.assertIn('#2 added', repo.change('comment', '2', 'b.txt', 'Whole file'))
-        # A message on the whole change starts resolved, --status still wins
-        repo.change('comment', '2', '/PATCHSET_LEVEL', 'Looks good')
+        # A message on the whole change starts resolved, --status still wins.
+        # Its place is Change, like show and inbox print it
+        repo.change('comment', '2', 'Change', 'Looks good')
         repo.change('comment', '2', '/PATCHSET_LEVEL', 'Explain?', '--status', 'unresolved')
         show = repo.change('show', '2')
         self.assertIn('#3 [resolved] Change', show)

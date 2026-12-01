@@ -13,7 +13,8 @@ from plustwo.model.acknowledgement import is_acknowledgement
 from plustwo.model.change import Change
 from plustwo.model.comment import OLD_STATUSES, RESOLVED, STATUSES, UNRESOLVED, Comment
 from plustwo.model.message import Message
-from plustwo.model.place import COMMIT_MSG, NEW_SIDE, OLD_SIDE, PATCHSET_LEVEL, split_place
+from plustwo.model.place import (
+    CHANGE_PLACE, COMMIT_MSG, NEW_SIDE, OLD_SIDE, PATCHSET_LEVEL, split_place)
 from plustwo.model.roles import AUTHOR, REVIEWER
 from plustwo.review.changes import comment_of, update_change
 from plustwo.review.porting import thread_version
@@ -99,6 +100,8 @@ def add_comment(repository: Repository, change_id: str, place: str, text: str, i
     Raises:
         ChangeError: the status is unknown, or the place doesn't exist.
     """
+    if CHANGE_PLACE == split_place(place)[0]:
+        place, side = PATCHSET_LEVEL, NEW_SIDE
     if status is None:
         status = RESOLVED if PATCHSET_LEVEL == place else UNRESOLVED
     status = status_name(status)

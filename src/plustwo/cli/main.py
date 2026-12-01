@@ -76,7 +76,8 @@ Usage:
                                         submitting the changes below it too
     plustwo comment CHANGE PLACE TEXT [--author] [--resolved]
                                         adds a sent comment, PLACE like
-                                        src/main.cc:121, unresolved unless
+                                        src/main.cc:121, or Change for the
+                                        whole change, unresolved unless
                                         --resolved. With --author it is the
                                         author's, e.g. a question or a note,
                                         and the author's inbox and watch
