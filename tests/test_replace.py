@@ -17,7 +17,8 @@ from test_stacks import ENVIRONMENT, ROOT, Repository
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'src'))
 from plustwo.git.repository import Repository as GitRepository
-from plustwo.review.changes import find_change, related_changes
+from plustwo.review.changes import find_change, related_changes, submitted_from
+from plustwo.review.patch_sets import patch_sets_of
 from plustwo.review.stacks import replacement
 
 
@@ -58,6 +59,25 @@ class ReplaceTest(unittest.TestCase):
     def approve_all(self, count):
         for number in range(1, count + 1):
             self.repo.approve(str(number))
+
+    def test_stale_submitted_lookup(self):
+        # A watch that read the stacks while an upload wrote the reopened
+        # change's patch set but not yet the stack ref saw it submitted.
+        # Getting the lock after the upload, it must not add the base
+        # commit as a patch set: the change is in the stack again
+        repo = self.repo
+        self.base()
+        self.reopen()
+        repo.change('upload', '--topic', 'again')
+        repo.write('c.txt', 'c fixed\n')
+        repo.git('commit', '--quiet', '--amend', '--no-edit', '-a')
+        repo.change('upload')
+        change_id = self.change_id('main~2')
+        git_repository = GitRepository(self.directory)
+        before = patch_sets_of(git_repository, change_id)
+        submitted_from(git_repository, change_id, repo.git('rev-parse', 'main~2'), 'main')
+        self.assertEqual(before, patch_sets_of(git_repository, change_id))
+        self.assertNotIn('Recently submitted (1)', repo.change('list'))
 
     def test_whole_in_place(self):
         repo = self.repo

@@ -598,6 +598,11 @@ def submitted_from(repository: Repository, change_id: str, commit: str, base: st
         if not has_lock:
             with review_lock(repository):
                 return submitted_from(repository, change_id, commit, base, True)
+    # Decided before the lock: an upload that held it may have put the
+    # change into a stack again. Its new patch set isn't yet in the old
+    # stack ref, which made it look submitted, see first_own_commit().
+    if commit not in patch_sets.values() and all(
+            change_id != other.change_id for other in changes_in_stack(repository)):
         latest = patch_sets[max(patch_sets)]
         note = read_note(repository, latest)
         change = change_from(repository, commit, '', note, change_id, patch_sets=patch_sets)
