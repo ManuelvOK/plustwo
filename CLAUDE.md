@@ -63,21 +63,30 @@ every command and docs/architecture.md for the layers of the code.
   commits left below a stack by a rewrite of the base, or above a base
   moved back, never join it. upload leaves those out too
   (`submitted_below()`).
-- Replacing stacks (`replacement()` in review/stacks.py): a stack that
-  forks below the base tip and whose Change-Ids are on the base after the
-  fork point brings back submitted changes. It replaces the base commits
-  from the fork point to the last one with its Change-Ids (all of them
-  must be in the stack), shows "replaces N changes on <base>", never
-  "needs rebase", and `rebase` refuses it. submit writes it in place:
-  the later base commits are replayed onto it with merge-tree, the base
-  moves by `reset --keep` (checked out here) or `update-ref` with a
-  reflog message, other stacks that forked from a rewritten commit move
-  onto its new counterpart (new patch sets, or a rebase request). A
-  conflict changes nothing and puts `rebase_conflict` ("<short>
-  <subject>" of the base commit) next to `rebase_requested`, unless the
-  conflicting commit is the old version of a change higher up in the
-  stack: then submit refuses and says to submit up to it. upload of
-  such a stack takes the topic of the submit record as its default.
+- Reopening (the work with a real Gerrit: plustwo submits onto a feature
+  branch, the user pushes it to Gerrit, its comments come back): an
+  upload with a Change-Id that is on the base after the upload's fork
+  point reopens that commit and everything above it on the base
+  (`reopened_tail()`). The base commits above its last reopened one that
+  it doesn't have are replayed on top (`_take_in()` in
+  review/upload.py), each in its newest version (an open stack's), an
+  open stack that gets a change this way comes along whole (a reopen
+  below an open stack grows it downwards). Base commits between the fork
+  point and a reopened one must be in the upload, a commit that doesn't
+  apply refuses the upload. Trivial rebases keep their votes. Such a
+  stack replaces all base commits after its fork point (`replacement()`
+  in review/stacks.py), shows "replaces N changes on <base>" and a grey
+  S on changes whose old commit is on the base, never "needs rebase",
+  `rebase` refuses it. submit writes it in place by moving the base to
+  the submitted change: `reset --keep` (checked out here) or
+  `update-ref` from the checked tip, with a reflog message. The commits
+  above it leave the base and their changes stay in review (cut back,
+  the user's choice for simplicity, `leaving_base()`). Other stacks that
+  forked from a replaced commit move onto its new counterpart (new patch
+  sets), those whose commit below left the base get a rebase request.
+  Nothing is replayed at submit. A commit of a change whose latest patch
+  set is another stops a stack (`first_own_commit()`). upload of such a
+  stack takes the topic of the submit record as its default.
 - `refs/plustwo/bases/<topic>`: the base branch of a stack, a symbolic
   ref to `refs/heads/<base>`, like Gerrit's target branch. upload keeps
   a stack's recorded base, a new stack takes `--base`, else the base of

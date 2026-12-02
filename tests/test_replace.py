@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Zlib
-"""Checks of stacks that bring back submitted changes: uploaded again after
-a review elsewhere, they replace their old commits on the base branch, and
-a submit writes them in place and replays the later base commits.
+"""Checks of stacks that reopen submitted changes: uploaded again after a
+review elsewhere, they take everything above them on the base branch back
+into review and replace those commits. A submit writes them in place, the
+commits above the submitted change leave the base and stay in review.
 """
 
 import os
@@ -19,7 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'src'))
 from plustwo.git.repository import Repository as GitRepository
 from plustwo.review.changes import find_change, related_changes, submitted_from
 from plustwo.review.patch_sets import patch_sets_of
+from plustwo.review.changes import changes_in_stack
 from plustwo.review.stacks import replacement
+from plustwo.review.submit import ON_BASE_MARK, stack_marks
 
 
 class ReplaceTest(unittest.TestCase):
@@ -56,6 +59,16 @@ class ReplaceTest(unittest.TestCase):
                 repo.write(f'{name}.txt', f'{name} fixed\n')
                 repo.git('commit', '--quiet', '--amend', '--no-edit', '-a')
 
+    def in_environment(self, function):
+        """Runs a function with the test's git environment."""
+        environment = dict(os.environ)
+        os.environ.update(ENVIRONMENT)
+        try:
+            return function(GitRepository(self.directory))
+        finally:
+            os.environ.clear()
+            os.environ.update(environment)
+
     def approve_all(self, count):
         for number in range(1, count + 1):
             self.repo.approve(str(number))
@@ -79,141 +92,145 @@ class ReplaceTest(unittest.TestCase):
         self.assertEqual(before, patch_sets_of(git_repository, change_id))
         self.assertNotIn('Recently submitted (1)', repo.change('list'))
 
+    def test_reopen_takes_the_rest_along(self):
+        # Reopening a takes everything above it on the base into review:
+        # b and c from the upload, x1 and x2 replayed on top
+        repo = self.repo
+        self.base()
+        main = repo.git('rev-parse', 'main')
+        self.reopen()
+        output = repo.change('upload', '--topic', 'again')
+        self.assertEqual(5, output.count(': patch set 1'))
+        self.assertEqual(main, repo.git('rev-parse', 'main'))
+        self.assertEqual(['Add x2', 'Add x1', 'Add c', 'Add b', 'Add a', 'Base'],
+                         self.subjects('refs/plustwo/stacks/again'))
+        self.assertEqual(repo.git('rev-parse', 'HEAD'),
+                         repo.git('rev-parse', 'refs/plustwo/stacks/again~2'))
+        self.assertIn('replaces 5 changes on main', repo.change('list'))
+        # Changes whose old commit is on the base get the grey S
+        marks = self.in_environment(lambda repository: stack_marks(changes_in_stack(repository)))
+        self.assertEqual({ON_BASE_MARK}, set(marks.values()))
+        self.assertEqual(5, len(marks))
+
     def test_whole_in_place(self):
         repo = self.repo
         self.base()
         old_main = repo.git('rev-parse', 'main')
         self.reopen()
-        stack = repo.git('rev-parse', 'HEAD')
         repo.change('upload', '--topic', 'again')
-        listing = repo.change('list')
-        self.assertIn('replaces 3 changes on main', listing)
-        self.approve_all(3)
-        output = repo.change('submit', '3')
-        self.assertIn('main rewritten: replaced 3, replayed 2', output)
+        stack = repo.stack('again')
+        self.approve_all(5)
+        output = repo.change('submit', '5')
+        self.assertIn('main rewritten: replaced 5', output)
+        self.assertNotIn('Left main', output)
         self.assertEqual(['Add x2', 'Add x1', 'Add c', 'Add b', 'Add a', 'Base'],
                          self.subjects())
-        self.assertEqual(stack, repo.git('rev-parse', 'main~2'))
+        self.assertEqual(stack, repo.git('rev-parse', 'main'))
         self.assertEqual('a fixed', repo.git('show', 'main:a.txt'))
         self.assertEqual('x2', repo.git('show', 'main:x2.txt'))
         self.assertFalse(repo.stack('again'))
         # git reset can undo it
-        self.assertIn('plustwo: submit again in place, replaces 3, replays 2',
+        self.assertIn('plustwo: submit again in place, replaces 5',
                       repo.git('reflog', '-1', 'main'))
         self.assertEqual(old_main, repo.git('rev-parse', 'main@{1}'))
         self.assertIn('(Submitted)', repo.change('show', self.change_id('main~2')[:8]))
 
-    def test_partial_in_place_and_relation_chain(self):
+    def test_cut_back(self):
+        # Submitting the lowest change cuts the base back to it, the rest
+        # leaves the base and stays in review, plainly on top of it
         repo = self.repo
         self.base()
         self.reopen()
         repo.change('upload', '--topic', 'again')
-        ids = [self.change_id(f'HEAD~{index}') for index in (2, 1, 0)]
-        self.approve_all(3)
-        self.assertIn('Submitted: ' + ids[0][:8], repo.change('submit', '1'))
-        self.assertEqual(['Add x2', 'Add x1', 'Add c', 'Add b', 'Add a', 'Base'],
-                         self.subjects())
-        self.assertEqual(repo.git('rev-parse', 'again~2'), repo.git('rev-parse', 'main~4'))
+        ids = [self.change_id(f'refs/plustwo/stacks/again~{index}') for index in range(4, -1, -1)]
+        self.approve_all(5)
+        output = repo.change('submit', '1')
+        self.assertIn('Submitted: ' + ids[0][:8], output)
+        self.assertIn('Left main, still in review: '
+                      + ', '.join(change_id[:8] for change_id in ids[1:]), output)
+        self.assertEqual(['Add a', 'Base'], self.subjects())
         self.assertEqual('a fixed', repo.git('show', 'main:a.txt'))
-        # The rest replaces the copies of b and c, which are in review and
-        # get no patch sets from the base.
-        self.assertIn('replaces 2 changes on main', repo.change('list'))
+        listing = repo.change('list')
+        self.assertNotIn('replaces', listing)
+        self.assertNotIn('Recently submitted (2)', listing)
+        # The old commits that left get no patch sets from the base
         for change_id in ids[1:]:
             self.assertEqual(1, len(repo.git('for-each-ref',
                                              f'refs/plustwo/patchsets/{change_id}/').split('\n')))
-        environment = dict(os.environ)
-        os.environ.update(ENVIRONMENT)
-        try:
-            repository = GitRepository(self.directory)
-            for change_id in ids:
-                stack = related_changes(find_change(repository, change_id[:8]))
-                self.assertEqual(ids, [other.change_id for other in stack])
-                self.assertEqual([True, False, False], [other.is_submitted for other in stack])
-        finally:
-            os.environ.clear()
-            os.environ.update(environment)
-        self.assertIn('Submitted', repo.change('submit', ids[2][:8]))
+
+        def stack_of(repository):
+            return [(other.change_id, other.is_submitted)
+                    for other in related_changes(find_change(repository, ids[2][:8]))]
+        self.assertEqual([(ids[0], True)] + [(change_id, False) for change_id in ids[1:]],
+                         self.in_environment(stack_of))
+        # Their votes are still there: the rest goes in with one submit
+        self.assertIn('Submitted', repo.change('submit', ids[4][:8]))
         self.assertEqual(['Add x2', 'Add x1', 'Add c', 'Add b', 'Add a', 'Base'],
                          self.subjects())
-        self.assertEqual(repo.git('rev-parse', 'again'), repo.git('rev-parse', 'main~2'))
+        self.assertEqual(repo.git('rev-parse', 'refs/plustwo/patchsets/' + ids[4] + '/1'),
+                         repo.git('rev-parse', 'main'))
 
-    def test_missing_commit_in_between(self):
+    def test_missing_commit_below(self):
+        # A base commit between reopened ones has to be in the upload
         repo = self.repo
         repo.commit('a.txt', 'a\n', 'Add a')
         repo.commit('y.txt', 'y\n', 'Add y')
         repo.commit('b.txt', 'b\n', 'Add b')
         repo.commit('x1.txt', 'x1\n', 'Add x1')
-        main = repo.git('rev-parse', 'main')
         self.reopen(('a', 'b'), below='main~4')
-        repo.change('upload', '--topic', 'again')
-        self.approve_all(2)
-        output = repo.change('submit', '2', check=False)
-        self.assertIn('Add y has to be in the stack', output)
-        self.assertEqual(main, repo.git('rev-parse', 'main'))
+        output = repo.change('upload', '--topic', 'again', check=False)
+        self.assertIn('Add y on main is below a reopened change, the upload has to contain it',
+                      output)
+        self.assertFalse(repo.stack('again'))
 
-    def test_conflict_changes_nothing(self):
+    def test_rest_that_does_not_fit(self):
+        # The commit above doesn't apply onto the reopened one: the upload
+        # refuses, the author takes it in by hand
         repo = self.repo
         repo.commit('a.txt', 'a\n', 'Add a')
         repo.commit('a.txt', 'a\nmore\n', 'Extend a')
         main = repo.git('rev-parse', 'main')
         self.reopen(('a',), below='main~2')
-        stack = repo.git('rev-parse', 'HEAD')
-        repo.change('upload', '--topic', 'again')
-        self.approve_all(1)
-        output = repo.change('submit', '1', check=False)
-        self.assertIn('Extend a on main conflicts with the stack again', output)
-        self.assertEqual(main, repo.git('rev-parse', 'main'))
-        self.assertEqual(stack, repo.stack('again'))
-        inbox = repo.change('inbox')
-        self.assertIn('Extend a on main conflicts, take it into the stack', inbox)
-        # Taken in, the stack replaces both and the request is gone
+        output = repo.change('upload', '--topic', 'again', check=False)
+        self.assertIn('Extend a goes back into review with the reopened changes, but it does '
+                      'not apply on top of them', output)
+        self.assertFalse(repo.stack('again'))
         repo.git('cherry-pick', '--strategy-option=theirs', main)
-        repo.change('upload')
-        self.assertNotIn('conflicts', repo.change('inbox'))
+        repo.change('upload', '--topic', 'again')
         self.assertIn('replaces 2 changes on main', repo.change('list'))
 
-    def test_conflict_with_own_old_version(self):
-        # Submitting the lower change alone replays the old version of the
-        # higher one, which conflicts: it is in the stack already, so the
-        # author gets no request, the reviewer is told to submit both
+    def test_reopen_below_an_open_stack(self):
+        # c reopened, then b: b goes in below, c keeps its new version
         repo = self.repo
-        repo.commit('a.txt', 'a\n', 'Add a')
-        repo.commit('a.txt', 'a\nmore\n', 'Extend a')
-        main = repo.git('rev-parse', 'main')
-        repo.git('switch', '--quiet', '-c', 'again', 'main~2')
-        repo.git('cherry-pick', 'main~1')
-        repo.write('a.txt', 'a fixed\n')
-        repo.git('commit', '--quiet', '--amend', '--no-edit', '-a')
-        repo.git('cherry-pick', '--strategy-option=theirs', 'main')
-        repo.write('a.txt', 'a fixed\nmore\n')
-        repo.git('commit', '--quiet', '--amend', '--no-edit', '-a')
+        self.base()
+        self.reopen(('c',), below='main~3')
         repo.change('upload', '--topic', 'again')
-        self.assertIn('replaces 2 changes on main', repo.change('list'))
-        self.approve_all(2)
-        output = repo.change('submit', '1', check=False)
-        self.assertIn(f'the old version of {self.change_id("main")[:8]} in this stack', output)
-        self.assertIn('Submit them together', output)
-        self.assertEqual(main, repo.git('rev-parse', 'main'))
-        self.assertNotIn('conflicts', repo.change('inbox'))
-        self.assertIn('replaced 2', repo.change('submit', '2'))
-        self.assertEqual('a fixed\nmore', repo.git('show', 'main:a.txt'))
+        self.reopen(('b',), branch='lower', below='main~4')
+        output = repo.change('upload', check=False)
+        self.assertIn('again', output)
+        self.assertFalse(repo.stack('lower'))
+        self.assertEqual(['Add x2', 'Add x1', 'Add c', 'Add b', 'Base'],
+                         self.subjects('refs/plustwo/stacks/again')[:4] + ['Base'])
+        self.assertEqual('b fixed', repo.git('show', 'refs/plustwo/stacks/again:b.txt'))
+        self.assertEqual('c fixed', repo.git('show', 'refs/plustwo/stacks/again:c.txt'))
+        self.assertIn('replaces 4 changes on main', repo.change('list'))
 
     def test_base_checked_out_here(self):
         repo = self.repo
         self.base()
         self.reopen()
         repo.change('upload', '--topic', 'again')
-        self.approve_all(3)
+        self.approve_all(5)
         repo.git('switch', '--quiet', 'main')
         # A local change the rewrite would lose: refused, nothing changes
         main = repo.git('rev-parse', 'main')
         repo.write('a.txt', 'local\n')
-        self.assertIn('local changes', repo.change('submit', '3', check=False))
+        self.assertIn('local changes', repo.change('submit', '5', check=False))
         self.assertEqual(main, repo.git('rev-parse', 'main'))
         repo.git('checkout', '--quiet', '--', 'a.txt')
         # One it keeps
         repo.write('base.txt', 'local\n')
-        self.assertIn('Submitted', repo.change('submit', '3'))
+        self.assertIn('Submitted', repo.change('submit', '5'))
         self.assertEqual('main', repo.git('symbolic-ref', '--short', 'HEAD'))
         self.assertEqual(repo.git('rev-parse', 'again'), repo.git('rev-parse', 'main~2'))
         self.assertEqual('a fixed\n', (repo.path / 'a.txt').read_text())
@@ -229,8 +246,8 @@ class ReplaceTest(unittest.TestCase):
         self.reopen()
         repo.change('upload', '--topic', 'again')
         # Numbers: again first (sorted topics), then later
-        self.approve_all(3)
-        output = repo.change('submit', '3')
+        self.approve_all(5)
+        output = repo.change('submit', '5')
         self.assertIn('later: moved onto the rewritten main', output)
         self.assertEqual(repo.git('rev-parse', 'main'),
                          repo.git('rev-parse', 'refs/plustwo/stacks/later~1'))
@@ -238,6 +255,29 @@ class ReplaceTest(unittest.TestCase):
         self.assertIn('Add s', show)
         self.assertEqual(2, len(repo.git('for-each-ref', 'refs/plustwo/patchsets/'
                                          + self.change_id('later') + '/').split('\n')))
+
+    def test_stack_on_top_of_a_cut(self):
+        # The commit below the stack left the base: the stack keeps only
+        # its own commit, the author is asked to rebase, the reviewer's
+        # rebase refuses
+        repo = self.repo
+        self.base()
+        repo.git('switch', '--quiet', '-c', 'later', 'main')
+        repo.commit('s.txt', 's\n', 'Add s')
+        repo.change('upload')
+        self.reopen()
+        repo.change('upload', '--topic', 'again')
+        self.approve_all(5)
+        output = repo.change('submit', '1')
+        self.assertIn('later: does not fit onto the rewritten main', output)
+        stack = repo.stack('later')
+        listing = repo.change('list')
+        self.assertIn('Outgoing (5)', listing)
+        self.assertEqual(1, listing.count('Add x2'))
+        self.assertIn('rebase', repo.change('inbox'))
+        output = repo.change('rebase', '--topic', 'later', check=False)
+        self.assertIn('the author has to rebase it', output)
+        self.assertEqual(stack, repo.stack('later'))
 
     def test_listing_safety_net(self):
         # A rewrite of the base by hand leaves the old submitted commits
@@ -267,7 +307,7 @@ class ReplaceTest(unittest.TestCase):
 
     def test_no_rebase(self):
         # A replacing stack needs no rebase and refuses one, the submit
-        # replays the base onto it
+        # writes it in place
         repo = self.repo
         self.base()
         self.reopen()
@@ -275,29 +315,26 @@ class ReplaceTest(unittest.TestCase):
         stack = repo.stack('again')
         self.assertNotIn('rebase', repo.change('list'))
         output = repo.change('rebase', '--topic', 'again', check=False)
-        self.assertIn('again replaces 3 changes on main, a submit replays main onto it', output)
+        self.assertIn('again replaces 5 changes on main, a submit writes it in place', output)
         self.assertEqual(stack, repo.stack('again'))
         rewrite = replacement(GitRepository(repo.path), 'again')
-        self.assertEqual('replaces 3 on main', rewrite.label(is_short=True))
+        self.assertEqual('replaces 5 on main', rewrite.label(is_short=True))
 
     def test_replay_error(self):
-        # git can't write the replayed commits without a committer: an
-        # error, no traceback, the base stays
+        # git can't write the commits taken along without a committer: an
+        # error, no traceback, no stack
         repo = self.repo
         self.base()
         self.reopen()
-        repo.change('upload', '--topic', 'again')
-        self.approve_all(3)
-        main = repo.git('rev-parse', 'main')
         repo.git('config', 'user.useConfigOnly', 'true')
         environment = {key: value for key, value in ENVIRONMENT.items()
                        if not key.startswith(('GIT_COMMITTER_', 'EMAIL'))}
-        result = subprocess.run([str(ROOT / 'plustwo'), 'submit', '3'], cwd=repo.path,
-                                env=environment, capture_output=True, text=True)
+        result = subprocess.run([str(ROOT / 'plustwo'), 'upload', '--topic', 'again'],
+                                cwd=repo.path, env=environment, capture_output=True, text=True)
         self.assertNotEqual(0, result.returncode)
         self.assertNotIn('Traceback', result.stderr)
         self.assertIn('Committer identity unknown', result.stderr)
-        self.assertEqual(main, repo.git('rev-parse', 'main'))
+        self.assertFalse(repo.stack('again'))
 
     def test_topic_on_reopen(self):
         repo = self.repo
@@ -313,8 +350,8 @@ class ReplaceTest(unittest.TestCase):
         repo.change('upload')
         self.assertTrue(repo.stack('feature'))
         self.assertFalse(repo.stack('fix'))
-        self.approve_all(2)
-        self.assertIn('main rewritten: replaced 2, replayed 1', repo.change('submit', '2'))
+        self.approve_all(3)
+        self.assertIn('main rewritten: replaced 3', repo.change('submit', '3'))
         self.assertEqual(['Add x', 'Add b', 'Add a', 'Base'], self.subjects())
 
 

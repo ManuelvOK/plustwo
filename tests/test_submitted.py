@@ -337,7 +337,9 @@ class SubmittedTest(unittest.TestCase):
         self.assertIn('--topic', repo.change('upload', check=False))
         self.assertEqual(open_stack, repo.stack('feature'))
         repo.change('upload', '--topic', 'fix-a')
-        self.assertEqual(repo.git('rev-parse', 'fix'), repo.stack('fix-a'))
+        # b above it on main comes along
+        self.assertEqual(repo.git('rev-parse', 'fix'),
+                         repo.git('rev-parse', 'refs/plustwo/stacks/fix-a~1'))
         # A change of the open stack under another topic is refused, not
         # put into the open stack.
         repo.git('switch', '--quiet', '-c', 'on-more', 'more')

@@ -170,16 +170,17 @@ and you answer like on any change, with the same Change-Id prefix. Don't
 rewrite the base branch for a fix unless the reviewer asks for it there.
 
 When the reviewer asks you to fix a submitted change, bring it back as a
-stack: branch from the commit below it on the base branch, cherry-pick it
-and the submitted changes above it that belong to the fix, amend, upload.
-Every base commit between the branch point and the last change you bring
-back has to be in the stack. The upload reopens the changes (new patch
-sets, the topic they were submitted with), and `plustwo list` shows the
-stack as "replaces N changes on <base>". Don't rebase it onto the base:
-the submit writes it in place and replays the later base commits. If
-that conflicts, `inbox` says `rebase <repo> <topic>: <commit> on <base>
-conflicts, take it into the stack and upload`: cherry-pick that commit
-into the stack, resolve, upload.
+stack: branch from the commit below it on the base branch (or from the
+base branch itself and rebase interactively), amend it, upload. The
+upload reopens the change and takes every commit above it on the base
+branch back into review with it: those you didn't upload are put on top
+of yours, in their newest version. If one of them doesn't apply there,
+the upload refuses and names it: rebase it onto your branch yourself,
+resolve, upload again. A base commit between the branch point and a
+change you bring back has to be in your upload. Reopening a change below
+a stack that is in review already puts it under that stack. `plustwo
+list` shows the stack as "replaces N changes on <base>". Don't rebase it
+onto the base: the submit writes it in place.
 
 ## Votes
 

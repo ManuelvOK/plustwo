@@ -105,8 +105,6 @@ def _change_from(repository: Repository, commit: str, topic: str, note: dict[str
                   needs_verified=note.get('verified_required', False),
                   rebase_is_requested=note.get('rebase_requested', False),
                   rebased_patch_set=note.get('rebased_patch_set', 0),
-                  rebase_conflict=note.get('rebase_conflict', '') if note.get(
-                      'rebase_requested') else '',
                   uploads={int(number): time for number, time in note.get('uploads', {}).items()},
                   reviewed=note.get('reviewed', {}),
                   approved=note.get('approved', {}),
@@ -139,8 +137,6 @@ def note_of(change: Change) -> dict[str, Any]:
             'verified_required': change.needs_verified,
             'rebase_requested': change.rebase_is_requested,
             'rebased_patch_set': change.rebased_patch_set,
-            **({'rebase_conflict': change.rebase_conflict}
-               if change.rebase_is_requested and change.rebase_conflict else {}),
             'uploads': {str(number): time for number, time in change.uploads.items()},
             'reviewed': change.reviewed,
             'approved': change.approved,

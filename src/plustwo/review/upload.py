@@ -11,9 +11,11 @@ from plustwo.git.repository import Repository
 from plustwo.model.change import Change
 from plustwo.review.changes import change_from, changes_in_stack, note_of, reference_change_id
 from plustwo.review.patch_sets import add_patch_set, patch_sets_of
+from plustwo.review.rebase import replay
 from plustwo.review.setup import ensure_layout
 from plustwo.review.stacks import (
-    set_stack_base, stack_base, stack_bases, stack_ref, submitted_below, topic_of_branch)
+    reopened_tail, set_stack_base, stack_base, stack_bases, stack_ref, submitted_below,
+    topic_of_branch)
 
 
 def upload(repository: Repository, branch: str | None = None, topic: str | None = None,
@@ -32,8 +34,10 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
     in Gerrit. The stack's base branch is recorded, like the target branch
     of a Gerrit change: an upload of a stack keeps it, only a given base
     moves the stack. A stack that brings back submitted changes reopens
-    them, under the topic they were submitted with. Submitted commits at
-    the bottom, as above a base branch that was moved back, are left out.
+    them, under the topic they were submitted with, and takes every commit
+    above them on the base branch along, see reopened_tail(). A reopened
+    change below an open stack grows it. Submitted commits at the bottom,
+    as above a base branch that was moved back, are left out.
 
     Args:
         repository: the repository.
@@ -60,10 +64,11 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
     Raises:
         ChangeError: HEAD is detached without a topic, the base branch
             doesn't exist, the branch is the base, has no commits beyond
-            it or a commit without Change-Id, a
-            change is in another stack, a reopened change's topic is an
-            open stack's with other changes, from_change isn't in the stack, or
-            nothing changed.
+            it or a commit without Change-Id, a change is in another stack,
+            a reopened change's topic is an open stack's with other
+            changes, the commits it reopens can't be taken along (see
+            reopened_tail(), _take_in()), from_change isn't in the stack,
+            or nothing changed.
     """
     with review_lock(repository):
         ensure_layout(repository)
@@ -89,7 +94,14 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
                 raise ChangeError(f'{commit[:8]} has no Change-Id. Run plustwo init, then '
                                   'amend it to get one.')
             change_ids.append(change_id)
-        in_review = {change.change_id: change.topic for change in changes_in_stack(repository)}
+        open_changes = changes_in_stack(repository)
+        in_review = {change.change_id: change.topic for change in open_changes}
+        tail = reopened_tail(repository, base, tip, change_ids)
+        if tail:
+            for old, new in _take_in(repository, tip, change_ids, tail, open_changes):
+                commits.append(new)
+                change_ids.append(change_id_of(repository, old) or '')
+            tip = commits[-1]
         is_topic_given = topic is not None
         topic = topic or _reopened_topic(repository, change_ids, in_review) \
             or topic_of_branch(branch or '')
@@ -129,7 +141,6 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
                 if note.get('rebase_requested') or (mark is not None
                                                     and mark != note.get('wip', False)):
                     note['rebase_requested'] = False
-                    note.pop('rebase_conflict', None)
                     if mark is not None:
                         note['wip'] = mark
                     write_note(repository, commit, note)
@@ -138,7 +149,6 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
             note = read_note(repository, patch_sets[latest] if latest else commit)
             change = change_from(repository, commit, topic, note)
             change.rebase_is_requested = False
-            change.rebase_conflict = ''
             if mark is not None:
                 change.is_wip = mark
             uploaded.append((change, *add_patch_set(change)))
@@ -151,6 +161,52 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
         set_stack_base(repository, topic, base)
         moved = old_base if old_top and old_base and old_base != base else None
         return uploaded, topic, has_grown, moved
+
+
+def _take_in(repository: Repository, tip: str, change_ids: list[str], tail: list[str],
+             open_changes: list[Change]) -> list[tuple[str, str]]:
+    """Takes the base commits above the changes an upload reopens into its
+    stack: each in its newest version, the open stack's one for a change
+    in review, replayed on top of the upload. An open stack that gets one
+    of its changes this way comes along whole, the upload grows it.
+
+    Args:
+        repository: the repository.
+        tip: the commit uploaded.
+        change_ids: the Change-Ids of the uploaded commits.
+        tail: the base commits above the last reopened one, oldest first,
+            see reopened_tail().
+        open_changes: the changes of the open stacks.
+
+    Returns:
+        (taken commit, replayed commit) per commit, oldest first.
+
+    Raises:
+        ChangeError: a base commit has no Change-Id, or a commit doesn't
+            apply on top of the upload.
+    """
+    newest = {change.change_id: change for change in open_changes}
+    included = set(change_ids)
+    taken = []
+    for commit in tail:
+        change_id = change_id_of(repository, commit)
+        if change_id is None:
+            raise ChangeError(f'{commit[:8]} on the base has no Change-Id, a stack cannot '
+                              'reopen it')
+        taken.append(newest[change_id].commit if change_id in newest else commit)
+        included.add(change_id)
+    grown = {newest[change_id].topic for change_id in included if change_id in newest}
+    for change in open_changes:
+        if change.topic in grown and change.change_id not in included:
+            taken.append(change.commit)
+            included.add(change.change_id)
+    replayed, conflict = replay(repository, taken, tip)
+    if conflict is not None:
+        name = repository.git('log', '-1', '--format=%h %s', '--abbrev=8', conflict)
+        raise ChangeError(f'{name} goes back into review with the reopened changes, but it '
+                          'does not apply on top of them: rebase it onto the branch and '
+                          'upload again')
+    return replayed
 
 
 def _reopened_topic(repository: Repository, change_ids: list[str],

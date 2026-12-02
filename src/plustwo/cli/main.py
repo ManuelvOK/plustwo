@@ -483,13 +483,15 @@ def _submit_command(arguments: Arguments) -> None:
     submitted = submit(change.repository, change.change_id)
     print('Submitted: ' + ', '.join(change.short_id() for change in submitted.changes))
     if rewrite is not None:
-        print(f'{rewrite.base} rewritten: replaced {len(rewrite.replaced)}, replayed '
-              f'{len(rewrite.replayed)}' + (f', rewrote published history of {upstream}'
-                                             if upstream else ''))
+        print(f'{rewrite.base} rewritten: replaced {len(rewrite.replaced)}'
+              + (f', rewrote published history of {upstream}' if upstream else ''))
+    if submitted.left:
+        print(f'Left {change.base}, still in review: '
+              + ', '.join(other.short_id() for other in submitted.left))
     for topic in submitted.moved:
         print(f'{topic}: moved onto the rewritten {change.base}')
-    for topic in submitted.conflicted:
-        print(f'{topic}: conflicts with the rewritten {change.base}, the author is asked to '
+    for topic in submitted.to_rebase:
+        print(f'{topic}: does not fit onto the rewritten {change.base}, the author is asked to '
               'rebase')
 
 

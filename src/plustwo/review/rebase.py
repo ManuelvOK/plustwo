@@ -4,14 +4,14 @@
 import os
 import subprocess
 
-from plustwo.git.commits import commit_author_and_message
+from plustwo.git.commits import change_id_of, commit_author_and_message
 from plustwo.git.errors import ChangeError
 from plustwo.git.lock import review_lock
 from plustwo.git.notes import read_note, write_note
 from plustwo.git.refs import is_ancestor
 from plustwo.git.repository import Repository
 from plustwo.model.change import Change
-from plustwo.review.changes import change_from, note_of
+from plustwo.review.changes import change_from, changes_in_stack, note_of
 from plustwo.review.patch_sets import add_patch_set
 from plustwo.review.stacks import replacement, stack_base, stack_commits, stack_ref
 
@@ -54,22 +54,15 @@ def replay(repository: Repository, commits: list[str], parent: str
     return replayed, None
 
 
-def request_rebase(repository: Repository, top: str, conflict: str | None = None) -> None:
+def request_rebase(repository: Repository, top: str) -> None:
     """Asks the author to rebase a stack, on its top change.
 
     Args:
         repository: the repository.
         top: the stack's top commit.
-        conflict: the base commit the stack conflicts with, as "<short>
-            <subject>", for the author to take into the stack. None for a
-            conflict with the base branch as a whole.
     """
     note = read_note(repository, top)
     note['rebase_requested'] = True
-    if conflict:
-        note['rebase_conflict'] = conflict
-    else:
-        note.pop('rebase_conflict', None)
     write_note(repository, top, note)
 
 
@@ -91,7 +84,6 @@ def new_patch_sets(repository: Repository, topic: str, rebased: list[tuple[str, 
     for old, new in rebased:
         change = change_from(repository, new, topic, read_note(repository, old))
         change.rebase_is_requested = False
-        change.rebase_conflict = ''
         number, patch_set_type_name = add_patch_set(change)
         change.rebased_patch_set = number
         write_note(repository, new, note_of(change))
@@ -119,8 +111,10 @@ def rebase_stack(repository: Repository, topic: str
         add_patch_set(). None after a conflict.
 
     Raises:
-        ChangeError: there is no such stack, it is on its base already, or
-            it replaces submitted changes, see replacement().
+        ChangeError: there is no such stack, it is on its base already, it
+            replaces submitted changes (see replacement()), or it is on an
+            old commit of a change in review, which a submit cut off the
+            base.
     """
     with review_lock(repository):
         base = stack_base(repository, topic)
@@ -131,10 +125,15 @@ def rebase_stack(repository: Repository, topic: str
             raise ChangeError(f'{topic} is on {base} already')
         replaced = replacement(repository, topic)
         if replaced is not None:
-            raise ChangeError(f'{topic} {replaced.label()}, a submit replays {base} onto it')
+            raise ChangeError(f'{topic} {replaced.label()}, a submit writes it in place')
         commits = stack_commits(repository, topic)
         if not commits:
             raise ChangeError(f'{topic} has no commits of its own')
+        fork_id = change_id_of(repository, repository.git('rev-parse', f'{commits[0]}^'))
+        if fork_id and any(fork_id == change.change_id for change in changes_in_stack(repository)):
+            # A rebase onto the base would drop the change below
+            raise ChangeError(f'{topic} is on an old version of {fork_id[:8]}, which is in '
+                              'review: the author has to rebase it')
         rebased, conflict = replay(repository, commits,
                                    repository.git('rev-parse', base))
         if conflict is not None:

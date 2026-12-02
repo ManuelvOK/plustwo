@@ -10,7 +10,7 @@ from plustwo.review.rebase import rebase_stack
 from plustwo.review.reply import quick_approve
 from plustwo.review.stacks import needs_rebase, replacement
 from plustwo.review.submit import (
-    changes_submitted_with, published_upstream, rewrite_of, submit)
+    changes_submitted_with, leaving_base, published_upstream, rewrite_of, submit)
 from plustwo.review.votes import refuse_if_submitted, require_verified, set_vote, vote_values
 from plustwo.tui.choice import Choice
 from plustwo.tui.colours import VOTE_COLOURS
@@ -58,7 +58,7 @@ def rebase_with_confirmation(interface: 'Interface', change: Change) -> None:
         return
     if not needs_rebase(change.repository, change.topic):
         rewrite = replacement(change.repository, change.topic)
-        interface.say(f'{change.topic} {rewrite.label()}, a submit replays {change.base} onto it.'
+        interface.say(f'{change.topic} {rewrite.label()}, a submit writes it in place.'
                       if rewrite is not None else f'{change.topic} is on {change.base} already.')
         return
     if not interface.dialogs.confirm([f'Rebase the stack {change.topic} onto {change.base}.',
@@ -136,8 +136,11 @@ def submit_with_confirmation(interface: 'Interface', change: Change) -> None:
     lines += [f'  {other.short_id()}  {other.subject}' for other in submitted]
     rewrite = rewrite_of(change)
     if rewrite is not None:
-        lines += ['', f'Rewrites {rewrite.base}: replaces {len(rewrite.replaced)} commit(s), '
-                  f'replays {len(rewrite.replayed)}.']
+        lines += ['', f'Rewrites {rewrite.base}: replaces {len(rewrite.replaced)} commit(s).']
+        leaving = leaving_base(change, rewrite)
+        if leaving:
+            lines.append(f'These leave {rewrite.base} and stay in review:')
+            lines += [f'  {other.short_id()}  {other.subject}' for other in leaving]
         upstream = published_upstream(change.repository, rewrite)
         if upstream:
             lines.append(f'{upstream} has them: this rewrites published history.')
@@ -160,5 +163,6 @@ def submit_with_confirmation(interface: 'Interface', change: Change) -> None:
         interface.after_write()
         interface.say('Submitted: ' + ', '.join(other.short_id() for other in submitted)
                       + (f', {len(result.moved)} stack(s) moved along' if result.moved else '')
-                      + (f', {len(result.conflicted)} stack(s) to rebase'
-                         if result.conflicted else ''), OK)
+                      + (f', {len(result.left)} left {change.base}' if result.left else '')
+                      + (f', {len(result.to_rebase)} stack(s) to rebase'
+                         if result.to_rebase else ''), OK)

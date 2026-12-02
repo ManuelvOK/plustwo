@@ -6,6 +6,7 @@ from typing import Any
 
 from plustwo.config.settings import base_branch
 from plustwo.git.commits import CHANGE_ID_PATTERN, change_id_of
+from plustwo.git.errors import ChangeError
 from plustwo.git.notes import read_notes
 from plustwo.git.refs import (
     NOTES_REF, PATCH_SET_PREFIX, PLUSTWO_PREFIX, REVIEW_BRANCH_PREFIX, STACK_BASE_PREFIX,
@@ -20,30 +21,27 @@ _LOG_FORMAT = '--format=%H%x1f%P%x1f%(trailers:key=Change-Id,valueonly,separator
 
 @dataclass
 class Replacement:
-    """What a stack that brings back submitted changes replaces on its base
+    """What a stack that reopens submitted changes replaces on its base
     branch: it forks below their commits there, like an amend of commits
-    Gerrit merged. Submitting it writes its changes in place of their old
-    commits and replays the later base commits on top, see submit().
+    Gerrit merged, and holds every change of the base after the fork point,
+    see replacement(). A submit writes its changes in place of their old
+    commits: the base branch moves to the submitted change, the commits
+    above leave it and stay in review, see submit().
 
     Attributes:
         base: the base branch's short name.
         fork: where the stack forks from the base branch.
-        replaced: the base commits from the fork point up to the last one
-            with a Change-Id of the stack, oldest first.
-        replayed: the base commits after them, oldest first.
+        replaced: the base commits after the fork point, oldest first.
         missing: the replaced commits whose Change-Id is not in the stack,
             which the stack has to take in first.
-        merges: the base commits after the fork point that are merges,
-            which a replay can't write.
-        stack_commits: each Change-Id of the stack, mapped to its commit.
+        merges: the replaced commits that are merges, which a stack can't
+            hold.
     """
     base: str
     fork: str
     replaced: list[str]
-    replayed: list[str]
     missing: list[str] = field(default_factory=list)
     merges: list[str] = field(default_factory=list)
-    stack_commits: dict[str, str] = field(default_factory=dict)
 
     def label(self, is_short: bool = False) -> str:
         """Says what the stack replaces, for display.
@@ -204,7 +202,10 @@ def first_own_commit(repository: Repository, base: str, entries: list[tuple[str,
     set, or one with a submit record). So old submitted commits never
     become part of a stack. A submitted patch set itself stops it wherever
     the base branch is, so a base branch moved back below it doesn't give
-    it to the stacks on top, see submitted_below().
+    it to the stacks on top, see submitted_below(). A commit of a change
+    whose latest patch set is another stops it too, as the old commit a
+    submit cut off the base branch below a stack on top of it, see
+    submit().
 
     Args:
         repository: the repository.
@@ -219,6 +220,8 @@ def first_own_commit(repository: Repository, base: str, entries: list[tuple[str,
     for index in range(len(entries) - 1, -1, -1):
         commit, change_id = entries[index]
         is_latest = bool(change_id) and latest.get(change_id) == commit
+        if change_id in latest and not is_latest:
+            return index + 1
         if is_latest and 'submit' not in notes.get(commit, {}):
             continue
         if not change_id or is_latest or change_id_on_branch(repository, change_id, base):
@@ -288,45 +291,94 @@ def stack_commits(repository: Repository, topic: str, top: str | None = None) ->
     return [commit for commit, _ in entries[start:]]
 
 
-def replacement(repository: Repository, topic: str, top: str | None = None
-                ) -> Replacement | None:
-    """Finds what a stack replaces on its base branch, if it brings back
+def replacement(repository: Repository, topic: str) -> Replacement | None:
+    """Finds what a stack replaces on its base branch, if it reopens
     submitted changes: its own commits start at the fork point (the merge
     base with the base branch), which is below the tip, and a base commit
-    after it has a Change-Id of the stack. The replaced range runs from the
-    fork point to the last such commit.
+    after it has a Change-Id of the stack. It replaces all base commits
+    after the fork point, an upload took them into the stack, see
+    reopened_tail().
 
     Args:
         repository: the repository.
         topic: the stack's topic.
-        top: the commit up to which the stack counts, as for a submit of a
-            change below the top. None for the stack's ref.
 
     Returns:
         The replacement, None for a stack that replaces nothing.
     """
     base = stack_base(repository, topic)
-    top = top or stack_ref(topic)
+    top = stack_ref(topic)
     tip = repository.git('rev-parse', '--verify', '--quiet', f'refs/heads/{base}', check=False)
     fork = repository.git('merge-base', tip, top, check=False) if tip else ''
     if not fork or fork == tip:
         return None
-    own = stack_commits(repository, topic, top)
+    own = stack_commits(repository, topic)
     if not own or repository.git('rev-parse', f'{own[0]}^', check=False) != fork:
         return None
-    stack = {change_id_of(repository, commit) or '': commit for commit in own}
+    stack = {change_id_of(repository, commit) for commit in own}
     on_base = _log_entries(repository, '--reverse', f'{fork}..{tip}')
-    last = max((index for index, (_, _, change_id) in enumerate(on_base)
-                if change_id in stack), default=None)
-    if last is None:
+    if not any(change_id in stack for _, _, change_id in on_base):
         return None
-    replaced = on_base[:last + 1]
     return Replacement(
-        base, fork, [commit for commit, _, _ in replaced],
-        [commit for commit, _, _ in on_base[last + 1:]],
-        [commit for commit, _, change_id in replaced if change_id not in stack],
-        [commit for commit, parents, _ in on_base if len(parents) > 1],
-        {change_id: commit for change_id, commit in stack.items() if change_id})
+        base, fork, [commit for commit, _, _ in on_base],
+        [commit for commit, _, change_id in on_base if change_id not in stack],
+        [commit for commit, parents, _ in on_base if len(parents) > 1])
+
+
+def reopened_tail(repository: Repository, base: str, tip: str, change_ids: list[str]
+                  ) -> list[str]:
+    """Finds what an upload that reopens submitted changes has to take into
+    its stack besides its own commits: the commits of the base branch above
+    the last one it reopens. A reopened commit takes everything above it on
+    the base back into review.
+
+    Args:
+        repository: the repository.
+        base: the base branch's short name.
+        tip: the commit uploaded.
+        change_ids: the Change-Ids of the uploaded commits.
+
+    Returns:
+        The base commits above the last reopened one, oldest first. Empty
+        when the upload reopens nothing: it forks from the base's tip, or
+        no base commit after the fork point has one of its Change-Ids.
+
+    Raises:
+        ChangeError: a base commit after the fork point, below a reopened
+            one, isn't in the upload, or one is a merge.
+    """
+    base_tip = repository.git('rev-parse', f'refs/heads/{base}')
+    fork = repository.git('merge-base', base_tip, tip, check=False)
+    if not fork or fork == base_tip:
+        return []
+    on_base = _log_entries(repository, '--reverse', f'{fork}..{base_tip}')
+    uploaded = set(change_ids)
+    last = max((index for index, (_, _, change_id) in enumerate(on_base)
+                if change_id in uploaded), default=None)
+    if last is None:
+        return []
+    for commit, parents, change_id in on_base:
+        if len(parents) > 1:
+            raise ChangeError(f'{_name(repository, commit)} on {base} is a merge, a stack '
+                              'cannot reopen it')
+    below = [commit for commit, _, change_id in on_base[:last] if change_id not in uploaded]
+    if below:
+        raise ChangeError(f'{_name(repository, below[0])} on {base} is below a reopened '
+                          'change, the upload has to contain it')
+    return [commit for commit, _, _ in on_base[last + 1:]]
+
+
+def _name(repository: Repository, commit: str) -> str:
+    """Names a commit for a message.
+
+    Args:
+        repository: the repository.
+        commit: the commit.
+
+    Returns:
+        Like "1a2b3c4d Add a".
+    """
+    return repository.git('log', '-1', '--format=%h %s', '--abbrev=8', commit)
 
 
 def topic_of_branch(branch: str) -> str:

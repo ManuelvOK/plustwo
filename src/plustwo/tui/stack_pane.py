@@ -5,6 +5,7 @@ import curses
 from typing import TYPE_CHECKING
 
 from plustwo.model.change import Change
+from plustwo.review.submit import ON_BASE_MARK
 from plustwo.tui import colours as tui_colours
 from plustwo.tui.colours import CURSOR_LINE_GREY, SECONDARY, Colour, cursor_tint
 from plustwo.tui.lists import keyed_cursor, position_after
@@ -117,8 +118,9 @@ class StackPane:
             self.index = self.first(height) + offset
 
     def draw(self, box: PaneBox, is_focused: bool, shown_id: str, where: str) -> None:
-        """Draws the changes: a green mark for submittable (✓) or finished
-        (+2), grey where it isn't the user's turn, the shown one bold. The
+        """Draws the changes: a green mark for submittable (✓), finished
+        (+2) or submitted (S), a grey S for an older patch set on the base,
+        grey where it isn't the user's turn, the shown one bold. The
         cursor row is highlighted while focused, else the shown change.
 
         Args:
@@ -159,5 +161,10 @@ class StackPane:
             # Like the file box's ✓: submittable, or +2 for a finished
             # review that can't be submitted yet
             mark = self.marks.get(other.change_id, '')
+            if ON_BASE_MARK == mark and not (is_focused and first + row == self.index):
+                mark_attributes = pairs.attribute(SECONDARY, background) \
+                    | (mark_attributes & curses.A_BOLD)
+            if ON_BASE_MARK == mark:
+                mark = 'S'
             out(top + row, left, f'{mark:<2}', mark_attributes, left + width)
             out(top + row, left + 3, other.subject[:max(width - 3, 0)], attributes, left + width)
