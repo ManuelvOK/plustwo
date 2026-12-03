@@ -13,6 +13,7 @@ from plustwo.diff.search import SEARCH_MODES
 from plustwo.git.errors import ChangeError
 from plustwo.git.repository import Repository
 from plustwo.review.stacks import stack_version
+from plustwo.source import OUTDATED_TEXT, is_outdated
 from plustwo.tui import colours as tui_colours
 from plustwo.tui.area import Area
 from plustwo.tui.colour_pairs import ColourPairs
@@ -361,7 +362,10 @@ class Interface:
             self.say(str(error), ERROR)
 
     def _reload_if_changed(self) -> None:
-        """Reloads the current view when commits or notes changed."""
+        """Reloads the current view when commits or notes changed. Shows
+        that plustwo was updated, when nothing else is shown."""
+        if not self._message and is_outdated():
+            self.say(OUTDATED_TEXT, ERROR)
         version = self.version()
         if version != self._version:
             self._version = version

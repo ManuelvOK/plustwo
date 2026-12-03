@@ -8,19 +8,19 @@ import time
 from pathlib import Path
 
 from plustwo.config.settings import base_branch, migrate_settings
-from plustwo.config.state import repository_state, set_repository_state
+from plustwo.config.state import add_repository_state, repository_state, set_repository_state
 from plustwo.git.commits import CHANGE_ID_PATTERN, change_id_of
 from plustwo.git.errors import ChangeError
 from plustwo.git.lock import review_lock
-from plustwo.git.notes import notes_version, read_note, write_note
+from plustwo.git.notes import notes_version, read_note, read_notes, write_note
 from plustwo.git.refs import (
     NOTES_REF, OLD_PATCH_SET_PREFIX, PATCH_SET_PREFIX, PLUSTWO_PREFIX, REVIEW_BRANCH_PREFIX,
     STACK_PREFIX, commits_between, refs_with_prefix)
 from plustwo.git.repository import Repository, run_git
 from plustwo.review.patch_sets import patch_sets_of
 from plustwo.review.stacks import (
-    base_branches, change_id_on_branch, latest_patch_sets, stack_commits, stack_ref,
-    topic_of_branch, topics)
+    USED_BASES_KEY, base_branches, change_id_on_branch, latest_patch_sets, stack_bases,
+    stack_commits, stack_ref, topic_of_branch, topics)
 
 
 # The hook only calls this script, so the logic stays in one place. It finds
@@ -34,7 +34,7 @@ _HOOK_TEXT = ('#!/bin/sh\n# Installed by plustwo: adds a Gerrit Change-Id.\n'
 # state, see ensure_layout(). 1: submit records written for the changes
 # older versions submitted.
 _LAYOUT_VERSION_KEY = 'layout.version'
-_LAYOUT_VERSION = 1
+_LAYOUT_VERSION = 2
 
 
 # Hooks installed before the rename, also ours
@@ -70,6 +70,7 @@ def init_repository(repository: Repository) -> list[str]:
     if NOTES_REF not in repository.git('config', '--get-all', 'notes.rewriteRef',
                                         check=False).split('\n'):
         repository.git('config', '--add', 'notes.rewriteRef', NOTES_REF)
+    set_rewrite_mode(repository)
 
     # Without an existing notes ref, every amend warns that it is invalid.
     # An empty notes commit makes it exist before the first comment.
@@ -139,6 +140,9 @@ def ensure_layout(repository: Repository) -> None:
             # Another process may have run them meanwhile
             if _layout_version(repository) < 1:
                 add_submit_records(repository)
+            if _layout_version(repository) < 2:
+                set_rewrite_mode(repository)
+                add_used_bases(repository)
             set_repository_state(repository, _LAYOUT_VERSION_KEY, str(_LAYOUT_VERSION))
 
 
@@ -153,6 +157,36 @@ def _layout_version(repository: Repository) -> int:
     """
     version = repository_state(repository, _LAYOUT_VERSION_KEY) or ''
     return int(version) if version.isdigit() else 0
+
+
+def set_rewrite_mode(repository: Repository) -> None:
+    """Makes an amend or rebase keep the review note a commit has already,
+    instead of appending the copied one to it (git's default, concatenate),
+    which made two JSON objects of it. git rebase --continue after an
+    upload of the edited commit copies the older patch set's note onto
+    the uploaded one.
+
+    Args:
+        repository: the repository.
+    """
+    if NOTES_REF in repository.git('config', '--get-all', 'notes.rewriteRef',
+                                   check=False).split('\n'):
+        repository.git('config', 'notes.rewriteMode', 'ignore')
+
+
+def add_used_bases(repository: Repository) -> None:
+    """Records the base branches the submit records name, as uploads record
+    theirs, see base_branches().
+
+    Args:
+        repository: the repository.
+    """
+    latest = latest_patch_sets(repository)
+    bases = {*stack_bases(repository).values()}
+    for note in read_notes(repository, list(latest.values())).values():
+        bases.add(str((note.get('submit') or {}).get('base') or ''))
+    for base in sorted(bases - {''}):
+        add_repository_state(repository, USED_BASES_KEY, base)
 
 
 def add_submit_records(repository: Repository) -> int:

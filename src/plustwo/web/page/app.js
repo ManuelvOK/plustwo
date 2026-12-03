@@ -10,7 +10,7 @@ const CONTEXTS = ['3', '10', '25', '100', 'all'];
 const WHITESPACE = ['none', 'trailing', 'changed', 'all'];
 
 const state = {
-  repo: 0, repos: [], version: null, keys: null,
+  repo: 0, repos: [], version: null, keys: null, outdated: false,
   // the change page
   change: null, file: null, a: 'base', b: 'latest', context: '10', whitespace: 'none',
   diff: null, cursor: 0, side: 'new', editor: null, listIndex: 0, listIds: [],
@@ -910,7 +910,12 @@ function showHelp() {
 
 async function poll() {
   try {
-    const {version} = await api('version');
+    const {version, outdated} = await api('version');
+    // Says once that the server runs old code, its actions refuse
+    if (outdated && !state.outdated) {
+      state.outdated = true;
+      say(outdated, true);
+    }
     if (state.version !== null && version !== state.version && !state.editor
         && !document.querySelector('dialog[open]')) {
       await render();

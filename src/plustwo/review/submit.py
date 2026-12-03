@@ -18,6 +18,7 @@ from plustwo.review.changes import changes_in_stack
 from plustwo.review.rebase import new_patch_sets, replay, request_rebase
 from plustwo.review.stacks import (
     Replacement, replacement, stack_base, stack_commits, stack_ref, topics, worktrees_with)
+from plustwo.source import OUTDATED_TEXT, is_outdated
 
 
 def changes_submitted_with(change: Change) -> list[Change]:
@@ -251,8 +252,11 @@ def submit(repository: Repository, change_id: str, do_force: bool = False) -> Su
             needs a rebase first, the base branch is checked out in another
             worktree or has local changes a rewrite would lose, a rewrite
             misses a commit, or, without forcing, threads are unresolved, so
-            no point gets lost.
+            no point gets lost, or plustwo was updated since the process
+            started (see is_outdated()), its rules may have changed.
     """
+    if is_outdated():
+        raise ChangeError(OUTDATED_TEXT)
     with review_lock(repository):
         change = next((change for change in changes_in_stack(repository)
                        if change_id == change.change_id), None)

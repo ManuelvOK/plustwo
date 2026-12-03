@@ -49,6 +49,7 @@ from plustwo.review.threads import (
     add_comment, add_message, delete_draft, edit_draft, toggle_draft_status)
 from plustwo.review.touched import touched_threads
 from plustwo.review.votes import set_vote
+from plustwo.source import OUTDATED_TEXT, is_outdated
 from plustwo.web.json import change_summary, comment_json, half_json, history_list, vote_json
 
 
@@ -157,10 +158,12 @@ class Server:
             _query: unused.
 
         Returns:
-            The JSON object.
+            The JSON object: the hash, and what to say when plustwo was
+            updated since the server started, '' if it wasn't.
         """
         text = '\n'.join(stack_version(repository) for repository in self.repositories)
-        return {'version': hashlib.sha1(text.encode()).hexdigest()}
+        return {'version': hashlib.sha1(text.encode()).hexdigest(),
+                'outdated': OUTDATED_TEXT if is_outdated() else ''}
 
     def repos(self, _query: Query) -> dict[str, Any]:
         """Lists the served repositories' names.

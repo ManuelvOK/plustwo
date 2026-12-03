@@ -5,18 +5,23 @@ import subprocess
 
 from plustwo.git.commits import change_id_of
 from plustwo.git.errors import ChangeError
+from plustwo.git.notes import read_notes
 from plustwo.git.refs import commits_between, current_branch
 from plustwo.git.repository import Repository
 from plustwo.review.patch_sets import patch_sets_of
 from plustwo.review.setup import ensure_layout
-from plustwo.review.stacks import stack_base, stack_ref, topic_of_branch
+from plustwo.review.stacks import (
+    first_own_commit, latest_patch_sets, stack_base, stack_ref, topic_of_branch)
 
 
 def pull(repository: Repository) -> str:
     """Brings what the reviewer did into the checked out branch: a rebase,
     a submit. Like a fetch and rebase from Gerrit.
 
-    The branch's commits that are patch sets are the uploaded ones. Without
+    Old base commits below the branch's own ones, left there by a submit
+    that rewrote the base branch, are not the branch's, see
+    first_own_commit(). The branch's commits that are patch sets are the
+    uploaded ones. Without
     newer local commits, the branch moves to the uploaded stack, or to the
     base branch when all was submitted. Newer local commits are rebased
     onto it, which stops like any rebase on a conflict. Needs a clean
@@ -45,6 +50,11 @@ def pull(repository: Repository) -> str:
     server = repository.git('rev-parse', '--verify', '--quiet', stack_ref(topic), check=False)
     target = server or repository.git('rev-parse', base)
     local = commits_between(repository, base, 'HEAD')
+    entries = [(commit, change_id_of(repository, commit) or '') for commit in local]
+    start = first_own_commit(repository, base, entries, read_notes(repository, local),
+                             latest_patch_sets(repository))
+    below = local[start - 1] if start else None
+    local = local[start:]
     uploaded = []
     for commit in local:
         change_id = change_id_of(repository, commit)
@@ -61,7 +71,7 @@ def pull(repository: Repository) -> str:
         repository.git('reset', '--quiet', '--keep', target)
         return (f'{branch} moved to the reviewed stack {topic}' if server
                 else f'{topic} is submitted, {branch} has nothing beyond {base} now')
-    upstream = uploaded[-1] if uploaded else repository.git('merge-base', base, 'HEAD')
+    upstream = uploaded[-1] if uploaded else below or repository.git('merge-base', base, 'HEAD')
     result = subprocess.run([*repository.git_command(), 'rebase',
                              '--quiet', '--onto', target, upstream, branch],
                             capture_output=True, text=True)

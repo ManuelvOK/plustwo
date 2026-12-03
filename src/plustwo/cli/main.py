@@ -65,6 +65,8 @@ Usage:
                                         patch set. TOPIC defaults to the
                                         branch name without review/. BASE
                                         defaults to the stack's base, else
+                                        the base the submitted changes it
+                                        reopens were submitted onto, else
                                         the base of the stack the branch
                                         grows, else review.base. A given
                                         BASE moves the stack there. --wip
@@ -368,7 +370,7 @@ def _upload_command(arguments: Arguments) -> None:
     reference = arguments.change or from_change
     repository = _working_repository()
     branch = branch_with_change(repository, reference) if reference else None
-    uploaded, topic, has_grown, moved_from = upload(
+    uploaded, topic, has_grown, moved_from, branch_line = upload(
         repository, branch, arguments.topic, is_wip=is_wip, from_change=from_change,
         base=arguments.base)
     if start_check(repository, topic):
@@ -388,6 +390,8 @@ def _upload_command(arguments: Arguments) -> None:
         print(f'{other.short_id()}: patch set {number}'
               + (f', {patch_set_type}' if patch_set_type else '')
               + (f', keeps {" ".join(kept)}' if kept else ''))
+    if branch_line:
+        print(branch_line)
     lost = lost_threads([find_change(repository, other.change_id) for other, _number,
                          _type in uploaded])
     if lost:

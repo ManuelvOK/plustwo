@@ -172,9 +172,12 @@ rewrite the base branch for a fix unless the reviewer asks for it there.
 When the reviewer asks you to fix a submitted change, bring it back as a
 stack: branch from the commit below it on the base branch (or from the
 base branch itself and rebase interactively), amend it, upload. The
-upload reopens the change and takes every commit above it on the base
-branch back into review with it: those you didn't upload are put on top
-of yours, in their newest version. If one of them doesn't apply there,
+upload reopens the change on the base it was submitted onto and takes
+every commit above it on the base branch back into review with it: those
+you didn't upload are put on top of yours, in their newest version, and
+your branch moves up to them, so it holds what is under review. If your
+working tree is in the way, the upload says so and leaves the branch:
+run the command it prints. If one of them doesn't apply there,
 the upload refuses and names it: rebase it onto your branch yourself,
 resolve, upload again. A base commit between the branch point and a
 change you bring back has to be in your upload. Reopening a change below

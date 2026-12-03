@@ -47,6 +47,9 @@ every command and docs/architecture.md for the layers of the code.
   (from a later Gerrit review), but no votes and no submit.
 - Every write of a review note holds `.git/git-change.lock`, because the
   interface and the author write at the same time.
+- A running interface keeps the code it was started with. `source.py`
+  notices an update of the package's files: the TUI and the web page say
+  so, submit and rebase refuse until a restart.
 - The commit-msg hook calls `plustwo` through PATH, else `git-change`, so
   an install location can change without breaking repositories. Hooks
   from before the rename call `git-change`, so that name must stay.
@@ -107,7 +110,10 @@ every command and docs/architecture.md for the layers of the code.
   `layout.version` in `.git/plustwo/state` (git config syntax, the
   repository's own state, not a setting) says how far: 1 wrote the missing
   `submit` records of changes older versions submitted (time of the base
-  commit, topic '').
+  commit, topic ''), 2 set `notes.rewriteMode=ignore` and filled
+  `bases.used`. `bases.used` in the same file lists every branch a stack
+  was uploaded onto (`base_branches()`), so a topic used again on another
+  base doesn't hide the changes submitted onto the first.
 - `refs/notes/review`: one JSON note per commit with comment threads and
   votes. The latest patch set's note is the review, upload copies it to
   the next one. `rebase_requested` marks a stack the author has to rebase. A message's `unresolved` (true, false or null) sets its thread's
@@ -128,7 +134,8 @@ every command and docs/architecture.md for the layers of the code.
   messages on the whole change. `submit` (time, topic, base) is written
   on the submitted patch sets, so a restarted `watch` finds submits it
   missed. `plustwo init` sets `notes.rewriteRef`, so notes follow amends
-  and rebases.
+  and rebases, and `notes.rewriteMode=ignore`, so a copy never joins a
+  commit's own note (concatenate made two JSON objects of it).
 - State (not settings): registered repositories and lists
   (`$XDG_STATE_HOME/plustwo/repos`), the dashboard's section order and
   folding (`.../dashboard`), the diff's follow-latest switch

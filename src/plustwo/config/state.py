@@ -102,3 +102,34 @@ def set_repository_state(repository: Repository, key: str, value: str) -> None:
     path = repository.config_file.with_name('state')
     path.parent.mkdir(parents=True, exist_ok=True)
     run_git('config', '--file', str(path), key, value)
+
+
+def repository_state_values(repository: Repository, key: str) -> list[str]:
+    """Reads every value of a key of a repository's own state file, see
+    repository_state().
+
+    Args:
+        repository: the repository.
+        key: the key.
+
+    Returns:
+        The values, in the file's order.
+    """
+    return config_values(repository.config_file.with_name('state'), key)
+
+
+def add_repository_state(repository: Repository, key: str, value: str) -> None:
+    """Adds a value to a key of a repository's own state file that holds
+    several, see repository_state(). A value it has already is not added
+    again.
+
+    Args:
+        repository: the repository.
+        key: the key.
+        value: the value.
+    """
+    if value in repository_state_values(repository, key):
+        return
+    path = repository.config_file.with_name('state')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    run_git('config', '--file', str(path), '--add', key, value)

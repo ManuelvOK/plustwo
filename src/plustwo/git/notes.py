@@ -5,6 +5,7 @@ import json
 import subprocess
 from typing import Any
 
+from plustwo.git.errors import ChangeError
 from plustwo.git.refs import NOTES_REF
 from plustwo.git.repository import Repository
 
@@ -43,14 +44,33 @@ def parse_note(text: str) -> dict[str, Any]:
         text: the note's text, JSON.
 
     Returns:
-        The note's JSON object. A note broken by hand (no JSON, or no
-        object) counts as empty, so it can't stop the review of the rest.
+        The note's JSON object. Of several objects one after the other, as
+        git's notes.rewriteMode concatenate left them, the first, the one
+        the commit had before the copy. A note broken by hand (no JSON, or
+        no object) counts as empty, so it can't stop the review of the
+        rest.
     """
-    try:
-        note = json.loads(text) if text.strip() else {}
-    except ValueError:
+    note = _first_object(text)
+    return note if note is not None else {}
+
+
+def _first_object(text: str) -> dict[str, Any] | None:
+    """Parses the first JSON object of a note's text.
+
+    Args:
+        text: the note's text.
+
+    Returns:
+        The object, empty for an empty text, None if the text doesn't
+        start with one.
+    """
+    if not text.strip():
         return {}
-    return note if isinstance(note, dict) else {}
+    try:
+        note, _ = json.JSONDecoder().raw_decode(text.lstrip())
+    except ValueError:
+        return None
+    return note if isinstance(note, dict) else None
 
 
 def read_notes(repository: Repository, commits: list[str]) -> dict[str, dict[str, Any]]:
@@ -87,12 +107,21 @@ def read_notes(repository: Repository, commits: list[str]) -> dict[str, dict[str
 
 
 def write_note(repository: Repository, commit: str, note: dict[str, Any]) -> None:
-    """Stores the review note of a commit, replacing the one it had.
+    """Stores the review note of a commit, replacing the one it had. A note
+    that is no JSON object stays: it was read as empty, writing would lose
+    what it holds.
 
     Args:
         repository: the repository.
         commit: the commit, any name git understands.
         note: the note's JSON object.
+
+    Raises:
+        ChangeError: the commit's note is no JSON object.
     """
+    old = repository.git('notes', f'--ref={NOTES_REF}', 'show', commit, check=False)
+    if _first_object(old) is None:
+        raise ChangeError(f'the review note of {commit[:8]} is broken, fix it with '
+                          f'git notes --ref={NOTES_REF} edit {commit[:8]}')
     repository.git('notes', f'--ref={NOTES_REF}', 'add', '-f', '-F', '-', commit,
                    input_text=json.dumps(note, indent=2) + '\n')

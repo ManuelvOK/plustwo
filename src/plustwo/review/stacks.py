@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from plustwo.config.settings import base_branch
+from plustwo.config.state import add_repository_state, repository_state_values
 from plustwo.git.commits import CHANGE_ID_PATTERN, change_id_of
 from plustwo.git.errors import ChangeError
 from plustwo.git.notes import read_notes
@@ -12,6 +13,9 @@ from plustwo.git.refs import (
     NOTES_REF, PATCH_SET_PREFIX, PLUSTWO_PREFIX, REVIEW_BRANCH_PREFIX, STACK_BASE_PREFIX,
     STACK_PREFIX, commits_between, is_ancestor, refs_with_prefix)
 from plustwo.git.repository import Repository
+
+# The state key of every branch a stack was uploaded onto, see base_branches()
+USED_BASES_KEY = 'bases.used'
 
 
 # git log's format for a commit, its parents and its Change-Ids, see
@@ -118,7 +122,8 @@ def stack_base(repository: Repository, topic: str) -> str:
 
 
 def set_stack_base(repository: Repository, topic: str, base: str) -> None:
-    """Records the base branch of a stack.
+    """Records the base branch of a stack, and that the branch is a base
+    branch, see base_branches().
 
     Args:
         repository: the repository.
@@ -126,6 +131,7 @@ def set_stack_base(repository: Repository, topic: str, base: str) -> None:
         base: the base branch's short name.
     """
     repository.git('symbolic-ref', STACK_BASE_PREFIX + topic, f'refs/heads/{base}')
+    add_repository_state(repository, USED_BASES_KEY, base)
 
 
 def base_branches(repository: Repository) -> list[str]:
@@ -135,9 +141,19 @@ def base_branches(repository: Repository) -> list[str]:
         repository: the repository.
 
     Returns:
-        The setting's and the stacks' base branches, sorted.
+        The setting's, the stacks' and every other branch a stack was
+        uploaded onto that still exists, sorted. A topic used again on
+        another base keeps the earlier base among them, so its submitted
+        changes are still found.
     """
-    return sorted({base_branch(repository), *stack_bases(repository).values()})
+    bases = {base_branch(repository), *stack_bases(repository).values()}
+    used = set(repository_state_values(repository, USED_BASES_KEY)) - bases
+    if used:
+        heads = set(repository.git('for-each-ref', '--format=%(refname:short)',
+                                   *(f'refs/heads/{base}' for base in sorted(used)),
+                                   check=False).split('\n'))
+        bases |= used & heads
+    return sorted(bases)
 
 
 def needs_rebase(repository: Repository, topic: str) -> bool:
@@ -366,6 +382,33 @@ def reopened_tail(repository: Repository, base: str, tip: str, change_ids: list[
         raise ChangeError(f'{_name(repository, below[0])} on {base} is below a reopened '
                           'change, the upload has to contain it')
     return [commit for commit, _, _ in on_base[last + 1:]]
+
+
+def reopen_base(repository: Repository, tip: str) -> str | None:
+    """Finds the base branch a branch reopens submitted changes on: the one
+    of the submit record of its oldest commit that is a new version of a
+    submitted change, like the upload takes the record's topic. Looks at
+    the commits above the setting review.base.
+
+    Args:
+        repository: the repository.
+        tip: the branch's top.
+
+    Returns:
+        The base branch, None if the branch reopens no submitted change or
+        the branch of the record is gone.
+    """
+    latest = latest_patch_sets(repository)
+    candidates = [(commit, latest[change_id]) for commit, _, change_id in _log_entries(
+        repository, '--reverse', f'refs/heads/{base_branch(repository)}..{tip}')
+                  if change_id in latest and latest[change_id] != commit]
+    notes = read_notes(repository, [submitted for _, submitted in candidates])
+    for _, submitted in candidates:
+        base = str((notes.get(submitted, {}).get('submit') or {}).get('base') or '')
+        if base and repository.git('rev-parse', '--verify', '--quiet', f'refs/heads/{base}',
+                                   check=False):
+            return base
+    return None
 
 
 def _name(repository: Repository, commit: str) -> str:

@@ -104,8 +104,10 @@ class ReplaceTest(unittest.TestCase):
         self.assertEqual(main, repo.git('rev-parse', 'main'))
         self.assertEqual(['Add x2', 'Add x1', 'Add c', 'Add b', 'Add a', 'Base'],
                          self.subjects('refs/plustwo/stacks/again'))
+        # The branch takes the replayed commits, it holds what is in review
+        self.assertIn('moved up by the 2 reopened commit(s)', output)
         self.assertEqual(repo.git('rev-parse', 'HEAD'),
-                         repo.git('rev-parse', 'refs/plustwo/stacks/again~2'))
+                         repo.git('rev-parse', 'refs/plustwo/stacks/again'))
         self.assertIn('replaces 5 changes on main', repo.change('list'))
         # Changes whose old commit is on the base get the grey S
         marks = self.in_environment(lambda repository: stack_marks(changes_in_stack(repository)))
@@ -232,7 +234,7 @@ class ReplaceTest(unittest.TestCase):
         repo.write('base.txt', 'local\n')
         self.assertIn('Submitted', repo.change('submit', '5'))
         self.assertEqual('main', repo.git('symbolic-ref', '--short', 'HEAD'))
-        self.assertEqual(repo.git('rev-parse', 'again'), repo.git('rev-parse', 'main~2'))
+        self.assertEqual(repo.git('rev-parse', 'again'), repo.git('rev-parse', 'main'))
         self.assertEqual('a fixed\n', (repo.path / 'a.txt').read_text())
         self.assertEqual('local\n', (repo.path / 'base.txt').read_text())
         self.assertIn('plustwo: submit again in place', repo.git('reflog', '-1', 'main'))

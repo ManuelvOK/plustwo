@@ -138,7 +138,7 @@ class SubmittedTest(unittest.TestCase):
         repo.change('list')
         self.assertEqual({'time': int(repo.git('log', '-1', '--format=%ct', 'main')),
                           'topic': '', 'base': 'main'}, record())
-        self.assertEqual('1', repo.git('config', '--file', str(state), 'layout.version'))
+        self.assertEqual('2', repo.git('config', '--file', str(state), 'layout.version'))
         without_record()
         repo.change('list')
         self.assertIsNone(record())
@@ -337,8 +337,10 @@ class SubmittedTest(unittest.TestCase):
         self.assertIn('--topic', repo.change('upload', check=False))
         self.assertEqual(open_stack, repo.stack('feature'))
         repo.change('upload', '--topic', 'fix-a')
-        # b above it on main comes along
+        # b above it on main comes along, onto the branch too
         self.assertEqual(repo.git('rev-parse', 'fix'),
+                         repo.git('rev-parse', 'refs/plustwo/stacks/fix-a'))
+        self.assertEqual(repo.git('rev-parse', 'fix~1'),
                          repo.git('rev-parse', 'refs/plustwo/stacks/fix-a~1'))
         # A change of the open stack under another topic is refused, not
         # put into the open stack.
@@ -346,6 +348,101 @@ class SubmittedTest(unittest.TestCase):
         repo.commit('d.txt', 'd\n', 'Add d')
         self.assertIn('already', repo.change('upload', '--topic', 'other', check=False))
         self.assertEqual(open_stack, repo.stack('feature'))
+
+    def change_id(self, revision):
+        """The Change-Id of a commit."""
+        return self.repo.git('log', '-1', '--format=%(trailers:key=Change-Id,valueonly)',
+                             revision)
+
+    def submit_onto(self, branch, topic, files):
+        """Uploads a commit per file onto a base branch, approves and
+        submits them. Returns their Change-Ids."""
+        repo = self.repo
+        repo.git('switch', '--quiet', '-c', f'{topic}-{branch}', branch)
+        for name in files:
+            repo.commit(name, f'{name}\n', f'Add {name}')
+        repo.change('upload', '--topic', topic, '--base', branch)
+        change_ids = [self.change_id(f'HEAD~{index}') for index in range(len(files) - 1, -1, -1)]
+        for change_id in change_ids:
+            repo.approve(change_id)
+        self.assertIn('Submitted', repo.change('submit', change_ids[-1]))
+        return change_ids
+
+    def test_topic_on_second_base_keeps_submitted(self):
+        # A topic used again on another base: the changes submitted onto the
+        # first are still found there.
+        repo = self.repo
+        repo.git('branch', 'spec')
+        repo.git('branch', 'feat')
+        [first] = self.submit_onto('spec', 'T', ['s.txt'])
+        self.submit_onto('feat', 'T', ['f.txt', 'g.txt'])
+        self.assertIn('(Submitted): Add s.txt', repo.change('show', first[:9]))
+
+    def test_reopen_goes_to_submitted_base(self):
+        # A reopen takes the base and topic of the submit record, the commit
+        # above comes along, onto the branch too.
+        repo = self.repo
+        repo.git('branch', 'feat')
+        self.submit_onto('feat', 'T', ['f.txt', 'g.txt'])
+        repo.git('switch', '--quiet', '-c', 'fix', 'feat~2')
+        repo.git('cherry-pick', 'feat~1')
+        repo.write('f.txt', 'f fixed\n')
+        repo.git('commit', '--quiet', '--amend', '--no-edit', '-a')
+        output = repo.change('upload')
+        self.assertIn('moved up by the 1 reopened commit(s)', output)
+        self.assertEqual('refs/heads/feat',
+                         repo.git('symbolic-ref', 'refs/plustwo/bases/T'))
+        self.assertEqual(['Add g.txt', 'Add f.txt'],
+                         repo.git('log', '--format=%s', 'feat..fix').split('\n'))
+        self.assertEqual(repo.git('rev-parse', 'fix'), repo.stack('T'))
+
+    def test_pull_after_submit_in_place(self):
+        # A submit in place rewrites the base, other stacks move onto it.
+        # pull leaves the old base commits below the branch out, also one
+        # that is no patch set, amended on the base by hand.
+        repo = self.repo
+        self.submit_onto('main', 'T', ['a.txt', 'b.txt'])
+        repo.git('switch', '--quiet', 'main')
+        repo.write('b.txt', 'b amended\n')
+        repo.git('commit', '--quiet', '--amend', '--no-edit', '-a')
+        repo.git('switch', '--quiet', '-c', 'other', 'main')
+        repo.commit('c.txt', 'c\n', 'Add c')
+        repo.change('upload')
+        repo.git('switch', '--quiet', '-c', 'again', 'main~2')
+        for revision in ('main~1', 'main'):
+            repo.git('cherry-pick', revision)
+            subject = repo.git('log', '-1', '--format=%s')
+            repo.git('commit', '--quiet', '--amend', '-m',
+                     f'{subject}!\n\nChange-Id: {self.change_id("HEAD")}')
+        repo.change('upload')
+        for revision in ('again~1', 'again'):
+            repo.approve(self.change_id(revision))
+        self.assertIn('Submitted', repo.change('submit', self.change_id('again')))
+        repo.git('switch', '--quiet', 'other')
+        self.assertIn('moved to the reviewed stack', repo.change('pull'))
+        self.assertEqual(repo.stack('other'), repo.git('rev-parse', 'HEAD'))
+        self.assertEqual(['Add c', 'Add b.txt!', 'Add a.txt!'],
+                         repo.git('log', '--format=%s', '-3').split('\n'))
+
+    def test_rebase_after_upload_keeps_note(self):
+        # An upload in the middle of an interactive rebase, then --continue:
+        # the copy of the old patch set's note doesn't replace the review.
+        repo = self.repo
+        repo.git('switch', '--quiet', '-c', 'notes')
+        repo.commit('a.txt', 'a\n', 'Add a')
+        repo.commit('b.txt', 'b\n', 'Add b')
+        repo.change('upload')
+        first = self.change_id('HEAD~1')
+        repo.change('comment', first[:9], 'a.txt:1', 'Fix this')
+        repo.git('-c', 'sequence.editor=sed -i 1s/^pick/edit/', 'rebase', '--quiet', '-i',
+                 'HEAD~2')
+        repo.git('commit', '--quiet', '--amend', '-m', f'Add a, better\n\nChange-Id: {first}')
+        repo.change('upload', '--topic', 'notes')
+        repo.git('rebase', '--continue')
+        self.assertIn('Fix this', repo.change('show', first[:9]))
+        note = repo.git('notes', '--ref=refs/notes/review', 'show', 'HEAD~1')
+        self.assertEqual(1, note.split('\n').count('{'))
+
 
 if __name__ == '__main__':
     unittest.main()

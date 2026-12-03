@@ -14,6 +14,7 @@ from plustwo.model.change import Change
 from plustwo.review.changes import change_from, changes_in_stack, note_of
 from plustwo.review.patch_sets import add_patch_set
 from plustwo.review.stacks import replacement, stack_base, stack_commits, stack_ref
+from plustwo.source import OUTDATED_TEXT, is_outdated
 
 
 def replay(repository: Repository, commits: list[str], parent: str
@@ -114,8 +115,11 @@ def rebase_stack(repository: Repository, topic: str
         ChangeError: there is no such stack, it is on its base already, it
             replaces submitted changes (see replacement()), or it is on an
             old commit of a change in review, which a submit cut off the
-            base.
+            base, or plustwo was updated since the process started (see
+            is_outdated()), its rules may have changed.
     """
+    if is_outdated():
+        raise ChangeError(OUTDATED_TEXT)
     with review_lock(repository):
         base = stack_base(repository, topic)
         top = repository.git('rev-parse', '--verify', '--quiet', stack_ref(topic), check=False)

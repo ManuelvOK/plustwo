@@ -14,14 +14,15 @@ from plustwo.review.patch_sets import add_patch_set, patch_sets_of
 from plustwo.review.rebase import replay
 from plustwo.review.setup import ensure_layout
 from plustwo.review.stacks import (
-    reopened_tail, set_stack_base, stack_base, stack_bases, stack_ref, submitted_below,
-    topic_of_branch)
+    reopen_base, reopened_tail, set_stack_base, stack_base, stack_bases, stack_ref,
+    submitted_below, topic_of_branch, worktrees_with)
 
 
 def upload(repository: Repository, branch: str | None = None, topic: str | None = None,
            is_wip: bool | None = None, from_change: str | None = None,
            base: str | None = None
-           ) -> tuple[list[tuple[Change, int, str | None]], str, bool, str | None]:
+           ) -> tuple[list[tuple[Change, int, str | None]], str, bool, str | None,
+                      str | None]:
     """Uploads the stack of a local branch: its commits that are not on the
     base branch. Like a push to Gerrit's refs/for/, every commit that isn't
     its change's latest patch set yet becomes the next one, and the stack's
@@ -34,8 +35,10 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
     in Gerrit. The stack's base branch is recorded, like the target branch
     of a Gerrit change: an upload of a stack keeps it, only a given base
     moves the stack. A stack that brings back submitted changes reopens
-    them, under the topic they were submitted with, and takes every commit
-    above them on the base branch along, see reopened_tail(). A reopened
+    them, under the topic and onto the base they were submitted with, and
+    takes every commit above them on the base branch along, see
+    reopened_tail(). The branch then moves to the stack's new top, so it
+    holds what is under review. A reopened
     change below an open stack grows it. Submitted commits at the bottom,
     as above a base branch that was moved back, are left out.
 
@@ -53,13 +56,15 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
             only it and the changes above it are marked work in progress,
             or it and the changes below it ready. None for all.
         base: the base branch, None for the stack's recorded one, else the
-            one of the stack the branch grows, else the setting
-            review.base, see upload_base().
+            one of the submitted changes the branch reopens, else the one
+            of the stack the branch grows, else the setting review.base,
+            see upload_base().
 
     Returns:
         ((change, patch set number, patch set type) per new patch set, the
         topic, whether an existing stack grew, the base the stack moved
-        away from or None).
+        away from or None, a line about the branch taking the reopened
+        commits or None).
 
     Raises:
         ChangeError: HEAD is detached without a topic, the base branch
@@ -160,7 +165,38 @@ def upload(repository: Repository, branch: str | None = None, topic: str | None 
         repository.git('update-ref', stack_ref(topic), tip)
         set_stack_base(repository, topic, base)
         moved = old_base if old_top and old_base and old_base != base else None
-        return uploaded, topic, has_grown, moved
+        branch_line = _move_branch(repository, branch, tip) if tail and branch else None
+        return uploaded, topic, has_grown, moved, branch_line
+
+
+def _move_branch(repository: Repository, branch: str, tip: str) -> str:
+    """Moves a branch to the top of its stack after an upload took
+    reopened commits in. The top is above the branch's own one, so it is a
+    fast-forward. Checked out here, reset --keep keeps the working tree's
+    changes, checked out in another worktree only that one can move it.
+
+    Args:
+        repository: the repository.
+        branch: the uploaded branch.
+        tip: the stack's new top.
+
+    Returns:
+        What happened, as a short line.
+    """
+    count = repository.git('rev-list', '--count', f'refs/heads/{branch}..{tip}')
+    command = f'git reset --keep {tip[:12]}'
+    here = str(repository.path)
+    if branch == current_branch(repository):
+        repository.git('reset', '--quiet', '--keep', tip, check=False)
+        if repository.git('rev-parse', 'HEAD') != tip:
+            return (f'{branch} stays without the {count} reopened commit(s), the working '
+                    f'tree is in the way: {command}')
+        return f'{branch}: moved up by the {count} reopened commit(s)'
+    elsewhere = [path for path in worktrees_with(repository, branch) if path != here]
+    if elsewhere:
+        return f'{branch} is checked out in {elsewhere[0]}, move it there: {command}'
+    repository.git('update-ref', f'refs/heads/{branch}', tip)
+    return f'{branch}: moved up by the {count} reopened commit(s)'
 
 
 def _take_in(repository: Repository, tip: str, change_ids: list[str], tail: list[str],
@@ -257,12 +293,16 @@ def upload_base(repository: Repository, topic: str, tip: str) -> str:
 
     Returns:
         The recorded base of the stack of the topic, else the one of the
-        newest stack whose top the tip contains (the branch grows it), else
+        submitted changes the tip reopens (see reopen_base()), else the
+        one of the newest stack whose top the tip contains (the branch grows it), else
         the setting review.base.
     """
     if topic and repository.git('rev-parse', '--verify', '--quiet', stack_ref(topic),
                                 check=False):
         return stack_base(repository, topic)
+    reopened = reopen_base(repository, tip)
+    if reopened:
+        return reopened
     grown = repository.git('for-each-ref', '--sort=-committerdate', '--count=1',
                            '--format=%(refname)', f'--merged={tip}', STACK_PREFIX, check=False)
     if grown:
